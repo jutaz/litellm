@@ -34,7 +34,7 @@ from litellm.router_strategy.lowest_latency import LowestLatencyLoggingHandler
 from litellm.router_strategy.lowest_tpm_rpm import LowestTPMLoggingHandler
 from litellm.router_strategy.lowest_cost import LowestCostLoggingHandler
 from litellm.caching.caching import DualCache
-from litellm.utils import hash_messages
+from litellm.utils import hash_messages_minimal
 from litellm._logging import verbose_router_logger
 from litellm.litellm_core_utils.asyncify import run_async_function
 from litellm._uuid import uuid
@@ -548,7 +548,7 @@ class AffinityLoggingHandler(CustomLogger):
             for i in range(len(messages)):
                 # Prefix includes messages 0 to i
                 prefix = messages[: i + 1]
-                msg_hash = hash_messages(prefix)
+                msg_hash = hash_messages_minimal(prefix)
                 key = f"{model_group}:{msg_hash}"
                 keys_and_values.append((key, deployment_id))
                 keys_generated.append(key)
@@ -703,7 +703,7 @@ class AffinityLoggingHandler(CustomLogger):
             verbose_router_logger.debug(f"Exception in check_redis_status: {e}")
             return False
 
-    async def get_available_deployments(
+    async def async_get_available_deployments(
         self,
         model_group: str,
         healthy_deployments: list,
@@ -728,11 +728,7 @@ class AffinityLoggingHandler(CustomLogger):
         if request_id is None:
             request_id = get_request_id()
 
-        # Check if model_group is not in model_group_alias (direct model request)
-        # If it's a direct request (not aliased), bypass affinity routing and use fallback
-        if model_group not in self.model_group_alias:
-            verbose_router_logger.debug(f"Model group '{model_group}' not in aliases, bypassing affinity routing")
-            return None
+
 
         overall_start_ns = time.perf_counter_ns()
         
@@ -758,15 +754,15 @@ class AffinityLoggingHandler(CustomLogger):
 
         if not messages:
             verbose_router_logger.debug("No messages provided, falling back to fallback strategy")
-            
+
             self._trace.log_trace(
                 event=AffinityTraceEvent.CACHE_MISS,
                 request_id=request_id,
                 details={"reason": "no_messages"},
             )
-            
+
             fallback_start_ns = time.perf_counter_ns()
-            
+
             if hasattr(self.fallback_logger, "async_get_available_deployments"):
                 result = await self.fallback_logger.async_get_available_deployments(
                     model_group, healthy_deployments
@@ -775,9 +771,9 @@ class AffinityLoggingHandler(CustomLogger):
                 result = self.fallback_logger.get_available_deployments(
                     model_group, healthy_deployments
                 )
-            
+
             fallback_duration_ms = (time.perf_counter_ns() - fallback_start_ns) / 1_000_000
-            
+
             self._trace.log_trace(
                 event=AffinityTraceEvent.FALLBACK_END,
                 request_id=request_id,
@@ -787,9 +783,24 @@ class AffinityLoggingHandler(CustomLogger):
                 },
                 duration_ms=fallback_duration_ms,
             )
-            
+
             verbose_router_logger.debug(f"Fallback strategy returned deployment: {result}")
             return result
+
+        # Single deployment optimization: if only one healthy deployment, return it directly
+        if len(healthy_deployments) == 1:
+            verbose_router_logger.debug("Only one healthy deployment, returning it directly")
+            self._trace.log_trace(
+                event=AffinityTraceEvent.DEPLOYMENT_SELECTED,
+                request_id=request_id,
+                details={
+                    "deployment_id": healthy_deployments[0].get("model_info", {}).get("id"),
+                    "selection_reason": "single_deployment",
+                    "model_group": model_group,
+                },
+                duration_ms=0,
+            )
+            return healthy_deployments[0]
 
         verbose_router_logger.debug(f"Processing {len(messages)} messages for affinity lookup")
         verbose_router_logger.debug(f"Healthy deployments count: {len(healthy_deployments)}")
@@ -803,7 +814,7 @@ class AffinityLoggingHandler(CustomLogger):
             for i in range(len(messages)):
                 # Prefix includes messages 0 to i
                 prefix = messages[: i + 1]
-                msg_hash = hash_messages(prefix)
+                msg_hash = hash_messages_minimal(prefix)
                 key = f"{model_group}:{msg_hash}"
                 keys.append(key)
                 key_details.append({
@@ -847,6 +858,7 @@ class AffinityLoggingHandler(CustomLogger):
                     verbose_router_logger.debug(f"Local cache hit for key: {key}, deployment_id: {deployment_id}")
                     
                     # Validate health
+                    deployment_found = False
                     for deployment in healthy_deployments:
                         d_id = deployment.get("model_info", {}).get(
                             "id"
@@ -856,11 +868,12 @@ class AffinityLoggingHandler(CustomLogger):
                             "id"
                         )
                         if d_id == deployment_id:
+                            deployment_found = True
                             local_cache_duration_ms = (time.perf_counter_ns() - local_cache_start_ns) / 1_000_000
                             overall_duration_ms = (time.perf_counter_ns() - overall_start_ns) / 1_000_000
-                            
+
                             self._cache_hits += 1
-                            
+
                             self._trace.log_trace(
                                 event=AffinityTraceEvent.CACHE_HIT,
                                 request_id=request_id,
@@ -874,7 +887,7 @@ class AffinityLoggingHandler(CustomLogger):
                                 duration_ms=local_cache_duration_ms,
                             )
                             verbose_router_logger.debug(f"Local cache hit validated for deployment_id: {deployment_id}")
-                            
+
                             self._trace.log_trace(
                                 event=AffinityTraceEvent.DEPLOYMENT_SELECTED,
                                 request_id=request_id,
@@ -886,6 +899,10 @@ class AffinityLoggingHandler(CustomLogger):
                                 duration_ms=overall_duration_ms,
                             )
                             return deployment
+                    # If deployment not found in healthy deployments, invalidate cache
+                    if not deployment_found:
+                        verbose_router_logger.debug(f"Invalidating unhealthy deployment {deployment_id} from local cache for key: {key}")
+                        del self._local_affinity_cache[key]
             
             local_cache_duration_ms = (time.perf_counter_ns() - local_cache_start_ns) / 1_000_000
             self._trace.log_trace(
@@ -974,6 +991,7 @@ class AffinityLoggingHandler(CustomLogger):
                             else:
                                 deployment_id_str = deployment_id
 
+                            deployment_found = False
                             for deployment in healthy_deployments:
                                 d_id = deployment.get("model_info", {}).get(
                                     "id"
@@ -983,8 +1001,9 @@ class AffinityLoggingHandler(CustomLogger):
                                     "id"
                                 )
                                 if d_id == deployment_id_str:
+                                    deployment_found = True
                                     self._cache_hits += 1
-                                    
+
                                     self._trace.log_trace(
                                         event=AffinityTraceEvent.CACHE_HIT,
                                         request_id=request_id,
@@ -998,9 +1017,9 @@ class AffinityLoggingHandler(CustomLogger):
                                         duration_ms=redis_duration_ms,
                                     )
                                     verbose_router_logger.debug(f"Cache hit found for deployment_id: {deployment_id_str}")
-                                    
+
                                     overall_duration_ms = (time.perf_counter_ns() - overall_start_ns) / 1_000_000
-                                    
+
                                     self._trace.log_trace(
                                         event=AffinityTraceEvent.DEPLOYMENT_SELECTED,
                                         request_id=request_id,
@@ -1013,6 +1032,10 @@ class AffinityLoggingHandler(CustomLogger):
                                         duration_ms=overall_duration_ms,
                                     )
                                     return deployment
+                            # If deployment not found in healthy deployments, invalidate Redis cache
+                            if not deployment_found:
+                                verbose_router_logger.debug(f"Invalidating unhealthy deployment {deployment_id_str} from Redis cache for key: {keys[i]}")
+                                await redis_client.delete(keys[i])
                             verbose_router_logger.debug(f"Deployment {deployment_id_str} not found in healthy deployments")
                 
                 self._trace.log_trace(
@@ -1126,7 +1149,7 @@ class AffinityLoggingHandler(CustomLogger):
         Returns:
             The selected deployment or None
         """
-        return await self.get_available_deployments(
+        return await self.async_get_available_deployments(
             model_group=model_group,
             healthy_deployments=healthy_deployments,
             messages=messages,
@@ -1134,7 +1157,7 @@ class AffinityLoggingHandler(CustomLogger):
             request_id=request_id,
         )
 
-    def sync_get_available_deployments(
+    def get_available_deployments(
         self,
         model_group: str,
         healthy_deployments: list,
@@ -1159,11 +1182,7 @@ class AffinityLoggingHandler(CustomLogger):
         if request_id is None:
             request_id = get_request_id()
 
-        # Check if model_group is not in model_group_alias (direct model request)
-        # If it's a direct request (not aliased), bypass affinity routing and use fallback
-        if model_group not in self.model_group_alias:
-            verbose_router_logger.debug(f"Model group '{model_group}' not in aliases, bypassing affinity routing")
-            return None
+
 
         verbose_router_logger.debug(f"AffinityLoggingHandler.sync_get_available_deployments called for model_group: {model_group}")
         verbose_router_logger.debug(f"Messages provided: {messages is not None}")
@@ -1182,10 +1201,15 @@ class AffinityLoggingHandler(CustomLogger):
             verbose_router_logger.debug(f"Fallback strategy returned deployment: {result}")
             return result
 
+        # Single deployment optimization: if only one healthy deployment, return it directly
+        if len(healthy_deployments) == 1:
+            verbose_router_logger.debug("Only one healthy deployment, returning it directly")
+            return healthy_deployments[0]
+
         try:
             verbose_router_logger.debug(f"Calling run_async_function for sync affinity lookup")
             result = run_async_function(
-                self.get_available_deployments,
+                self.async_get_available_deployments,
                 model_group=model_group,
                 healthy_deployments=healthy_deployments,
                 messages=messages,

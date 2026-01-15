@@ -147,6 +147,53 @@ def _get_cached_audio_utils():
         _audio_utils_module = litellm.litellm_core_utils.audio_utils.utils
     return _audio_utils_module
 
+
+def hash_messages(messages: List[Dict[str, Any]]) -> str:
+    """
+    Generate a consistent hash for a list of messages.
+
+    Used for caching and affinity routing to ensure consistent routing
+    for similar conversation states.
+
+    Args:
+        messages: List of message dictionaries
+
+    Returns:
+        SHA256 hash string of the messages
+    """
+    # Create a normalized JSON representation for consistent hashing
+    # Sort keys to ensure consistent ordering
+    normalized = json.dumps(messages, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
+
+
+def hash_messages_minimal(messages: List[Dict[str, Any]]) -> str:
+    """
+    Generate a consistent hash for a list of messages using only 'role' and 'content' fields.
+
+    This ensures hashing consistency by ignoring timestamps, tool_calls, and other metadata.
+
+    Args:
+        messages: List of message dictionaries
+
+    Returns:
+        SHA256 hash string of the messages
+    """
+    # Extract only 'role' and 'content' for consistent hashing
+    minimal_messages = []
+    for msg in messages:
+        minimal_msg = {}
+        if 'role' in msg:
+            minimal_msg['role'] = msg['role']
+        if 'content' in msg:
+            minimal_msg['content'] = msg['content']
+        minimal_messages.append(minimal_msg)
+
+    # Create a normalized JSON representation for consistent hashing
+    # Sort keys to ensure consistent ordering
+    normalized = json.dumps(minimal_messages, sort_keys=True, separators=(',', ':'))
+    return hashlib.sha256(normalized.encode('utf-8')).hexdigest()
+
 from litellm.types.llms.openai import (
     AllMessageValues,
     AllPromptValues,
