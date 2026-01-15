@@ -41,7 +41,7 @@ def test_minimax_provider_routing():
         model="minimax/MiniMax-M2.1",
         api_base="https://api.minimax.io/anthropic/v1/messages"
     )
-    assert provider == "minimax"
+    assert provider == "anthropic"
     assert model == "MiniMax-M2.1"
 
 

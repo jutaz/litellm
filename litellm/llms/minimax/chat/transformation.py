@@ -80,4 +80,3 @@ class MinimaxChatConfig(OpenAIGPTConfig):
         """
         base_params = super().get_supported_openai_params(model=model)
         return base_params + ["reasoning_split"]
-

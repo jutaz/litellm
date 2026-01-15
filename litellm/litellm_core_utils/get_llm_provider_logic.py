@@ -171,6 +171,14 @@ def get_llm_provider(  # noqa: PLR0915
 
         if (
             model.split("/", 1)[0] in litellm.provider_list
+            and not (
+                model.split("/", 1)[0] == "minimax"
+                and api_base
+                and (
+                    "api.minimax.io/anthropic" in api_base
+                    or "api.minimaxi.com/anthropic" in api_base
+                )
+            )
             and model.split("/", 1)[0] not in litellm.model_list_set
             and len(model.split("/"))
             > 1  # handle edge case where user passes in `litellm --model mistral` https://github.com/BerriAI/litellm/issues/1351
@@ -184,6 +192,16 @@ def get_llm_provider(  # noqa: PLR0915
         elif model.split("/", 1)[0] in litellm.provider_list:
             custom_llm_provider = model.split("/", 1)[0]
             model = model.split("/", 1)[1]
+            # Special routing for MiniMax endpoints
+            if (
+                custom_llm_provider == "minimax"
+                and api_base
+                and (
+                    "api.minimax.io/anthropic" in api_base
+                    or "api.minimaxi.com/anthropic" in api_base
+                )
+            ):
+                custom_llm_provider = "anthropic"
             if api_base is not None and not isinstance(api_base, str):
                 raise Exception(
                     "api base needs to be a string. api_base={}".format(api_base)
@@ -267,12 +285,6 @@ def get_llm_provider(  # noqa: PLR0915
                     elif endpoint == "api.moonshot.ai/v1":
                         custom_llm_provider = "moonshot"
                         dynamic_api_key = get_secret_str("MOONSHOT_API_KEY")
-                    elif endpoint == "api.minimax.io/anthropic" or endpoint == "api.minimaxi.com/anthropic":
-                        custom_llm_provider = "minimax"
-                        dynamic_api_key = get_secret_str("MINIMAX_API_KEY")
-                    elif endpoint == "api.minimax.io/v1" or endpoint == "api.minimaxi.com/v1":
-                        custom_llm_provider = "minimax"
-                        dynamic_api_key = get_secret_str("MINIMAX_API_KEY")
                     elif endpoint == "platform.publicai.co/v1":
                         custom_llm_provider = "publicai"
                         dynamic_api_key = get_secret_str("PUBLICAI_API_KEY")
@@ -321,7 +333,17 @@ def get_llm_provider(  # noqa: PLR0915
                                 dynamic_api_key
                             )
                         )
-                    return model, custom_llm_provider, dynamic_api_key, api_base  # type: ignore
+            # Check for minimax endpoints
+            if (
+                "api.minimax.io/anthropic" in api_base
+                or "api.minimaxi.com/anthropic" in api_base
+            ):
+                custom_llm_provider = "anthropic"
+                dynamic_api_key = get_secret_str("MINIMAX_API_KEY")
+            elif "api.minimax.io/v1" in api_base or "api.minimaxi.com/v1" in api_base:
+                custom_llm_provider = "minimax"
+                dynamic_api_key = get_secret_str("MINIMAX_API_KEY")
+            return model, custom_llm_provider, dynamic_api_key, api_base  # type: ignore
 
         # check if model in known model provider list  -> for huggingface models, raise exception as they don't have a fixed provider (can be togetherai, anyscale, baseten, runpod, et.)
         ## openai - chatcompletion + text completion
