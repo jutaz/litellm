@@ -735,6 +735,11 @@ class Router:
                     f"or the 'routing_strategy' parameter if using the Router SDK directly."
                 )
 
+        # Normalize routing_strategy to string value for consistent storage
+        if isinstance(routing_strategy, RoutingStrategy):
+            routing_strategy = routing_strategy.value
+            self.routing_strategy = routing_strategy
+
         if (
             routing_strategy == RoutingStrategy.LEAST_BUSY.value
             or routing_strategy == RoutingStrategy.LEAST_BUSY
@@ -787,6 +792,15 @@ class Router:
             )
             if isinstance(litellm.callbacks, list):
                 litellm.logging_callback_manager.add_litellm_callback(self.lowestcost_logger)  # type: ignore
+        elif routing_strategy == RoutingStrategy.AFFINITY.value or routing_strategy == RoutingStrategy.AFFINITY:
+            from litellm.router_strategy.affinity import AffinityLoggingHandler
+            self.affinity_logger = AffinityLoggingHandler(
+                router_cache=self.cache,
+                routing_args=routing_strategy_args,
+                model_group_alias=self.model_group_alias
+            )
+            if isinstance(litellm.callbacks, list):
+                litellm.logging_callback_manager.add_litellm_callback(self.affinity_logger)
         else:
             pass
 
@@ -7886,6 +7900,7 @@ class Router:
             and self.routing_strategy != "cost-based-routing"
             and self.routing_strategy != "latency-based-routing"
             and self.routing_strategy != "least-busy"
+            and self.routing_strategy != RoutingStrategy.AFFINITY.value
         ):  # prevent regressions for other routing strategies, that don't have async get available deployments implemented.
             return self.get_available_deployment(
                 model=model,
@@ -7977,6 +7992,13 @@ class Router:
                         model_group=model,
                         healthy_deployments=healthy_deployments,  # type: ignore
                     )
+                )
+            elif self.routing_strategy == RoutingStrategy.AFFINITY.value and self.affinity_logger is not None:
+                deployment = await self.affinity_logger.async_get_available_deployments(
+                    model_group=model,
+                    healthy_deployments=healthy_deployments,
+                    messages=messages,
+                    input=input,
                 )
             else:
                 deployment = None
@@ -8297,6 +8319,15 @@ class Router:
                 healthy_deployments=healthy_deployments,  # type: ignore
                 messages=messages,
                 input=input,
+            )
+        elif self.routing_strategy == RoutingStrategy.AFFINITY.value and self.affinity_logger is not None:
+            request_id = str(uuid.uuid4())
+            deployment = self.affinity_logger.get_available_deployments(
+                model_group=model,
+                healthy_deployments=healthy_deployments,
+                messages=messages,
+                input=input,
+                request_id=request_id,
             )
         else:
             deployment = None
