@@ -959,6 +959,7 @@ class AffinityLoggingHandler(CustomLogger):
             
             redis_start_ns = time.perf_counter_ns()
             
+            results = []
             try:
                 async with redis_client.pipeline(transaction=False) as pipe:
                     for key in keys:
@@ -1128,34 +1129,7 @@ class AffinityLoggingHandler(CustomLogger):
         verbose_router_logger.debug(f"Fallback strategy returned deployment: {result}")
         return result
 
-    async def async_get_available_deployments(
-        self,
-        model_group: str,
-        healthy_deployments: list,
-        messages: Optional[list] = None,
-        input: Optional[Union[str, List]] = None,
-        request_id: Optional[str] = None,
-    ):
-        """
-        Async version of get_available_deployments (for consistency with other strategies)
 
-        Args:
-            model_group: The model group to get deployments for
-            healthy_deployments: List of healthy deployments
-            messages: Optional list of messages (used for chat completions)
-            input: Optional input (used for embeddings, text completions, etc.)
-            request_id: Optional request ID for tracing (auto-generated if not provided)
-        
-        Returns:
-            The selected deployment or None
-        """
-        return await self.async_get_available_deployments(
-            model_group=model_group,
-            healthy_deployments=healthy_deployments,
-            messages=messages,
-            input=input,
-            request_id=request_id,
-        )
 
     def get_available_deployments(
         self,
@@ -1195,9 +1169,16 @@ class AffinityLoggingHandler(CustomLogger):
 
         if not messages:
             verbose_router_logger.debug("No messages provided, falling back to fallback strategy")
-            result = self.fallback_logger.get_available_deployments(
-                model_group, healthy_deployments
-            )
+            if hasattr(self.fallback_logger, "async_get_available_deployments"):
+                result = run_async_function(
+                    self.fallback_logger.async_get_available_deployments,
+                    model_group,
+                    healthy_deployments
+                )
+            else:
+                result = self.fallback_logger.get_available_deployments(
+                    model_group, healthy_deployments
+                )
             verbose_router_logger.debug(f"Fallback strategy returned deployment: {result}")
             return result
 
