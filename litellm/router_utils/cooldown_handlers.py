@@ -76,6 +76,10 @@ def _is_cooldown_required(
                 # Cool down 401 Auth Errors
                 return True
 
+            elif exception_status == 402:
+                # Cool down 402 Payment Required Errors
+                return True
+
             elif exception_status == 408:
                 return True
 

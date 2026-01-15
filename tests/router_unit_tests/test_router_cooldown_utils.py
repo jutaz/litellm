@@ -139,6 +139,22 @@ def test_should_cooldown_deployment_auth_limit_error(testing_litellm_router):
     )
 
 
+def test_should_cooldown_deployment_payment_required_error(testing_litellm_router):
+    """
+    Test the _should_cooldown_deployment function when a payment required error occurs
+    """
+    # Test 402 error (payment required) -> always cooldown a deployment returning 402s
+    _exception = litellm.exceptions.BadRequestError(
+        "Payment Required", "openai", "gpt-3.5-turbo"
+    )
+    assert (
+        _should_cooldown_deployment(
+            testing_litellm_router, "test_deployment", 402, _exception
+        )
+        is True
+    )
+
+
 @pytest.mark.asyncio
 async def test_should_cooldown_deployment(testing_litellm_router):
     """
@@ -414,6 +430,21 @@ def test_is_cooldown_required_empty_string_exception_status(testing_litellm_rout
     assert (
         result is False
     ), "Should not require cooldown when exception_status is empty string"
+
+
+def test_is_cooldown_required_payment_required_error(testing_litellm_router):
+    """
+    Test that _is_cooldown_required returns True for 402 Payment Required errors
+    """
+    result = _is_cooldown_required(
+        litellm_router_instance=testing_litellm_router,
+        model_id="test_deployment",
+        exception_status=402,
+    )
+
+    assert (
+        result is True
+    ), "Should require cooldown for 402 Payment Required errors"
 
 
 def test_should_cooldown_deployment_minimum_request_threshold(testing_litellm_router):
