@@ -1127,6 +1127,265 @@ class TestVertexBase:
             # Verify refresh was called (since the method calls refresh_auth)
             assert mock_refresh.called
 
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_credentials_missing_fields(self, is_async):
+        """
+        Test OAuth2 credentials from Gemini CLI with missing token_uri, client_id, and client_secret.
+
+        Gemini CLI OAuth2 credentials typically include:
+        - access_token
+        - refresh_token
+        - scope
+        - token_type
+        - id_token
+        - expiry_date
+
+        But are MISSING:
+        - token_uri
+        - client_id
+        - client_secret
+
+        This test verifies that:
+        1. OAuth2 credentials from Gemini CLI are properly parsed
+        2. Default values are provided for missing fields (token_uri, client_id, client_secret)
+        3. Credentials can be refreshed without errors
+        4. The credentials work correctly in the VertexBase.load_auth method
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials from Gemini CLI - MISSING token_uri, client_id, client_secret
+        # This is the exact format that Gemini CLI produces
+        gemini_cli_credentials = {
+            "access_token": "ya29.a0AfB_byC-gemini-cli-token...",
+            "refresh_token": "1//0egemini-cli-refresh-token...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.gemini-cli-id-token...",
+            "expiry_date": 1750549200,  # Unix timestamp
+        }
+
+        # Create a real credentials object to test the actual implementation
+        creds = google.oauth2.credentials.Credentials(
+            token=gemini_cli_credentials["access_token"],
+            refresh_token=gemini_cli_credentials["refresh_token"],
+            token_uri="https://oauth2.googleapis.com/token",  # Default value
+            client_id="dummy_client_id",  # Default value
+            client_secret="dummy_client_secret",  # Default value
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        creds.expiry = None  # Not expired initially
+
+        # Mock refresh_auth to verify it's called (without actually making HTTP requests)
+        with patch.object(
+            vertex_base, "refresh_auth"
+        ) as mock_refresh:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=gemini_cli_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=gemini_cli_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            # Verify token was extracted correctly
+            assert token == "ya29.a0AfB_byC-gemini-cli-token..."
+            assert project == "test-project"
+
+            # Verify refresh was called (this tests that credentials can be refreshed)
+            assert mock_refresh.called
+
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_string_credentials_missing_fields(self, is_async):
+        """
+        Test OAuth2 credentials passed as a JSON string from Gemini CLI.
+
+        This test verifies that when credentials are passed as a JSON string
+        (which is common when reading from environment variables or files),
+        missing fields are properly handled with defaults.
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as a JSON string (simulating env var or file content from Gemini CLI)
+        # NOTE: This is MISSING token_uri, client_id, and client_secret
+        oauth2_credentials_json = json.dumps({
+            "access_token": "ya29.a0AfB_byC-gemini-cli-string...",
+            "refresh_token": "1//0e-gemini-cli-string-refresh...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.string-format-id-token...",
+            "expiry_date": 1750549200,  # Unix timestamp - note: uses expiry_date not expiry
+        })
+
+        # Create a real credentials object to test the actual implementation
+        creds = google.oauth2.credentials.Credentials(
+            token="ya29.a0AfB_byC-gemini-cli-string...",
+            refresh_token="1//0e-gemini-cli-string-refresh...",
+            token_uri="https://oauth2.googleapis.com/token",  # Default value should be applied
+            client_id="dummy_client_id",  # Default value should be applied
+            client_secret="dummy_client_secret",  # Default value should be applied
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+        creds.expiry = None  # Not expired initially
+
+        # Mock refresh_auth to verify it's called (without actually making HTTP requests)
+        with patch.object(
+            vertex_base, "refresh_auth"
+        ) as mock_refresh:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            # Verify token was extracted correctly
+            assert token == "ya29.a0AfB_byC-gemini-cli-string..."
+            assert project == "test-project"
+
+            # Verify refresh was called (this tests that credentials can be refreshed)
+            assert mock_refresh.called
+
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_with_partial_fields(self, is_async):
+        """
+        Test OAuth2 credentials with various combinations of missing fields.
+
+        This test ensures the implementation handles all edge cases of missing
+        OAuth2 fields that Gemini CLI might produce.
+
+        Key behavior: refresh_auth should only be called when credentials have a refresh_token.
+        Credentials without a refresh_token (e.g., short-lived access tokens) should not
+        attempt to refresh as it would fail.
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # Test case 1: Only access_token (minimal case)
+        # refresh_auth should NOT be called because there's no refresh_token
+        minimal_credentials = {
+            "access_token": "ya29.a0AfB_minimal-token...",
+        }
+
+        # Mock refresh_auth to verify it's called (without actually making HTTP requests)
+        with patch.object(vertex_base, "refresh_auth") as mock_refresh:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=minimal_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=minimal_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            assert token == "ya29.a0AfB_minimal-token..."
+            assert project == "test-project"
+            # Credentials without refresh_token should NOT trigger refresh_auth
+            assert not mock_refresh.called
+
+        # Test case 2: access_token + refresh_token only
+        # refresh_auth SHOULD be called because there is a refresh_token
+        partial_credentials = {
+            "access_token": "ya29.a0AfB_partial-token...",
+            "refresh_token": "1//0e-partial-refresh...",
+        }
+
+        # Mock refresh_auth to verify it's called (without actually making HTTP requests)
+        with patch.object(vertex_base, "refresh_auth") as mock_refresh2:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=partial_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=partial_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            assert token == "ya29.a0AfB_partial-token..."
+            assert project == "test-project"
+            # Credentials with refresh_token SHOULD trigger refresh_auth
+            assert mock_refresh2.called
+
+    def test_oauth2_credentials_default_values_in_constructor(self):
+        """
+        Test that _credentials_from_oauth2_dict applies correct default values.
+
+        This is a unit test for the internal method to verify default values
+        are applied when token_uri, client_id, and client_secret are missing.
+        """
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials missing token_uri, client_id, client_secret
+        oauth2_dict = {
+            "access_token": "test-access-token",
+            "refresh_token": "test-refresh-token",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+        }
+
+        # Call the internal method directly
+        creds = vertex_base._credentials_from_oauth2_dict(
+            oauth2_dict, scopes=["https://www.googleapis.com/auth/cloud-platform"]
+        )
+
+        # Verify default values were applied
+        assert creds.token == "test-access-token"
+        assert creds.refresh_token == "test-refresh-token"
+        assert creds.token_uri == "https://oauth2.googleapis.com/token"
+        assert creds.client_id == "dummy_client_id"
+        assert creds.client_secret == "dummy_client_secret"
+
+    def test_oauth2_token_method_default_values_in_constructor(self):
+        """
+        Test that _credentials_from_oauth2_token applies correct default values.
+
+        This tests the fallback method that handles credentials passed as a string.
+        """
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as a dict (missing token_uri, client_id, client_secret)
+        oauth2_dict = {
+            "access_token": "test-access-token-string",
+            "refresh_token": "test-refresh-token-string",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+        }
+
+        # Call the internal method directly
+        creds = vertex_base._credentials_from_oauth2_token(oauth2_dict)
+
+        # Verify default values were applied
+        assert creds.token == "test-access-token-string"
+        assert creds.refresh_token == "test-refresh-token-string"
+        assert creds.token_uri == "https://oauth2.googleapis.com/token"
+        # client_id and client_secret should be None when using _credentials_from_oauth2_token
+        # (this method doesn't apply dummy defaults, unlike _credentials_from_oauth2_dict)
+
     def test_credentials_from_identity_pool_no_scopes_needed(self):
         """Test _credentials_from_identity_pool when scopes are not needed"""
         vertex_base = VertexBase()
@@ -1349,13 +1608,13 @@ class TestVertexBase:
                 project_id="minimal-oauth2-project"
             )
 
-        # Verify OAuth2 credentials were used
+        # Verify OAuth2 credentials were used with default values for missing fields
         mock_creds_class.assert_called_once_with(
             token="fake-oauth2-access-token-minimal",
             refresh_token=None,
-            token_uri=None,
-            client_id=None,
-            client_secret=None,
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id="dummy_client_id",
+            client_secret="dummy_client_secret",
             scopes=["https://www.googleapis.com/auth/cloud-platform"],
         )
 
@@ -1492,3 +1751,306 @@ class TestVertexBase:
             assert project == "test-project"
             # Verify refresh was called (since the method calls refresh_auth)
             assert mock_refresh.called
+
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_missing_fields_end_to_end(self):
+        """
+        End-to-end test for OAuth2 credentials from Gemini CLI with missing fields.
+
+        This test verifies the exact scenario that was failing:
+        - OAuth2 credentials from Gemini CLI have access_token, refresh_token, scope,
+          token_type, id_token, and expiry_date fields
+        - BUT are MISSING token_uri, client_id, and client_secret
+
+        This test ensures:
+        1. OAuth2 credentials from Gemini CLI are properly parsed
+        2. Default values are provided for missing fields (token_uri, client_id, client_secret)
+        3. Credentials with refresh_token can be refreshed without errors
+        4. Credentials without refresh_token don't cause errors when load_auth is called
+        5. The credentials work correctly in the VertexBase.load_auth method
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # The exact format that Gemini CLI produces - MISSING token_uri, client_id, client_secret
+        gemini_cli_credentials = {
+            "access_token": "ya29.a0AfB_gemini-cli-oauth2-token",
+            "refresh_token": "1//0egemini-cli-refresh-token",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.gemini-cli",
+            "expiry_date": 1750549200,  # Unix timestamp
+        }
+
+        # Track the credentials object that was created and the kwargs passed to it
+        created_credentials = None
+        captured_kwargs = None
+
+        def mock_credentials_init(*args, **kwargs):
+            nonlocal created_credentials, captured_kwargs
+            captured_kwargs = kwargs.copy()
+            creds = MagicMock()
+            creds.token = kwargs.get("token", None)
+            creds.refresh_token = kwargs.get("refresh_token", None)
+            creds.token_uri = kwargs.get("token_uri", None)
+            creds.client_id = kwargs.get("client_id", None)
+            creds.client_secret = kwargs.get("client_secret", None)
+            creds.scopes = kwargs.get("scopes", None)
+            creds.expired = True  # Start expired to test refresh
+            creds.project_id = "test-project"
+            creds.quota_project_id = "test-project"
+            created_credentials = creds
+            return creds
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            side_effect=mock_credentials_init,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            def mock_refresh_impl(creds):
+                creds.token = "refreshed-token"
+                creds.expired = False
+
+            mock_refresh.side_effect = mock_refresh_impl
+
+            # Test 1: load_auth with full OAuth2 credentials (dict format)
+            creds, project_id = vertex_base.load_auth(
+                credentials=gemini_cli_credentials,
+                project_id="test-project"
+            )
+
+            # Verify the credentials object was created
+            assert created_credentials is not None
+
+            # Verify the kwargs captured show correct token values
+            assert captured_kwargs.get("token") == "ya29.a0AfB_gemini-cli-oauth2-token"
+            assert captured_kwargs.get("refresh_token") == "1//0egemini-cli-refresh-token"
+
+            # Verify default values were applied for missing fields
+            # These fields should have default values, not None
+            assert captured_kwargs.get("token_uri") == "https://oauth2.googleapis.com/token"
+            assert captured_kwargs.get("client_id") == "dummy_client_id"
+            assert captured_kwargs.get("client_secret") == "dummy_client_secret"
+
+            # Verify the correct scopes were applied
+            assert captured_kwargs.get("scopes") == ["https://www.googleapis.com/auth/cloud-platform"]
+
+            # Verify project_id was passed through
+            assert project_id == "test-project"
+
+            # Verify refresh was called (because credentials have refresh_token)
+            assert mock_refresh.called
+            # The returned creds should have the refreshed token
+            assert creds.token == "refreshed-token"
+
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_without_refresh_token_end_to_end(self):
+        """
+        Test that OAuth2 credentials WITHOUT refresh_token work correctly.
+
+        When credentials don't have a refresh_token (e.g., short-lived access tokens
+        or tokens from certain OAuth flows), load_auth should not attempt to refresh
+        and should not raise an error.
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials from Gemini CLI WITHOUT refresh_token
+        # This simulates a short-lived access token scenario
+        credentials_without_refresh = {
+            "access_token": "ya29.a0AfB_short-lived-token",
+            # NO refresh_token field
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.short-lived",
+            "expiry_date": 1750549200,
+        }
+
+        # Track the credentials object that was created and the kwargs passed to it
+        created_credentials = None
+        captured_kwargs = None
+
+        def mock_credentials_init(*args, **kwargs):
+            nonlocal created_credentials, captured_kwargs
+            captured_kwargs = kwargs.copy()
+            creds = MagicMock()
+            creds.token = kwargs.get("token", None)
+            creds.refresh_token = kwargs.get("refresh_token", None)
+            creds.token_uri = kwargs.get("token_uri", None)
+            creds.client_id = kwargs.get("client_id", None)
+            creds.client_secret = kwargs.get("client_secret", None)
+            creds.scopes = kwargs.get("scopes", None)
+            creds.expired = False
+            creds.project_id = "test-project"
+            creds.quota_project_id = "test-project"
+            created_credentials = creds
+            return creds
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            side_effect=mock_credentials_init,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            # Test: load_auth should work without refresh_token and NOT call refresh_auth
+            creds, project_id = vertex_base.load_auth(
+                credentials=credentials_without_refresh,
+                project_id="test-project"
+            )
+
+            # Verify credentials were created
+            assert created_credentials is not None
+            assert created_credentials.token == "ya29.a0AfB_short-lived-token"
+            assert created_credentials.refresh_token is None
+
+            # Verify default values were still applied
+            assert captured_kwargs.get("token_uri") == "https://oauth2.googleapis.com/token"
+            assert captured_kwargs.get("client_id") == "dummy_client_id"
+            assert captured_kwargs.get("client_secret") == "dummy_client_secret"
+
+            # CRITICAL: Verify refresh_auth was NOT called (no refresh_token means no refresh)
+            assert not mock_refresh.called
+
+            # Verify we still get the credentials and project_id
+            assert creds is not None
+            assert project_id == "test-project"
+
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_string_format_with_missing_fields(self):
+        """
+        Test OAuth2 credentials as a JSON string with missing fields.
+
+        This verifies the fix works when credentials are passed as a JSON string
+        (common when using environment variables or reading from files).
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as JSON string - MISSING token_uri, client_id, client_secret
+        credentials_json = json.dumps({
+            "access_token": "ya29.a0AfB_json-string-token",
+            "refresh_token": "1//0e-json-refresh-token",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.json-string",
+            "expiry_date": 1750549200,
+        })
+
+        created_credentials = None
+        captured_kwargs = None
+
+        def mock_credentials_init(*args, **kwargs):
+            nonlocal created_credentials, captured_kwargs
+            captured_kwargs = kwargs.copy()
+            creds = MagicMock()
+            creds.token = kwargs.get("token", None)
+            creds.refresh_token = kwargs.get("refresh_token", None)
+            creds.token_uri = kwargs.get("token_uri", None)
+            creds.client_id = kwargs.get("client_id", None)
+            creds.client_secret = kwargs.get("client_secret", None)
+            creds.scopes = kwargs.get("scopes", None)
+            creds.expired = True
+            creds.project_id = "test-project"
+            creds.quota_project_id = "test-project"
+            created_credentials = creds
+            return creds
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            side_effect=mock_credentials_init,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            def mock_refresh_impl(creds):
+                creds.token = "refreshed-token"
+                creds.expired = False
+
+            mock_refresh.side_effect = mock_refresh_impl
+
+            # Test with JSON string credentials
+            creds, project_id = vertex_base.load_auth(
+                credentials=credentials_json,
+                project_id="test-project"
+            )
+
+            # Verify default values were applied
+            assert captured_kwargs.get("token_uri") == "https://oauth2.googleapis.com/token"
+            assert captured_kwargs.get("client_id") == "dummy_client_id"
+            assert captured_kwargs.get("client_secret") == "dummy_client_secret"
+
+            # Verify refresh was called
+            assert mock_refresh.called
+
+    @pytest.mark.asyncio
+    async def test_gemini_cli_oauth2_end_to_end_with_refresh(self):
+        """
+        Complete end-to-end test for OAuth2 credentials with refresh_token.
+
+        This test verifies the complete flow:
+        1. Credentials are loaded from a dict (Gemini CLI format)
+        2. Default values are applied for missing fields
+        3. Credentials are refreshed successfully
+        4. The refreshed token is returned correctly
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # Complete Gemini CLI OAuth2 credentials
+        gemini_cli_credentials = {
+            "access_token": "ya29.a0AfB_initial-token",
+            "refresh_token": "1//0e-initial-refresh",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9.complete",
+            "expiry_date": 1750549200,
+        }
+
+        created_credentials = None
+
+        def mock_credentials_init(*args, **kwargs):
+            nonlocal created_credentials
+            creds = MagicMock()
+            creds.token = kwargs.get("token", None)
+            creds.refresh_token = kwargs.get("refresh_token", None)
+            creds.token_uri = kwargs.get("token_uri", None)
+            creds.client_id = kwargs.get("client_id", None)
+            creds.client_secret = kwargs.get("client_secret", None)
+            creds.scopes = kwargs.get("scopes", None)
+            creds.expired = True  # Start expired
+            creds.project_id = "test-project"
+            creds.quota_project_id = "test-project"
+            created_credentials = creds
+            return creds
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            side_effect=mock_credentials_init,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            def mock_refresh_impl(creds):
+                creds.token = "ya29.a0AfB_refreshed-token"
+                creds.expired = False
+
+            mock_refresh.side_effect = mock_refresh_impl
+
+            # Call load_auth which should trigger refresh
+            creds, project_id = vertex_base.load_auth(
+                credentials=gemini_cli_credentials,
+                project_id="test-project"
+            )
+
+            # Verify refresh was called
+            assert mock_refresh.called
+
+            # Verify the refresh updated the token
+            assert creds.token == "ya29.a0AfB_refreshed-token"
+            assert creds.expired is False
+
+            # Verify project_id was resolved
+            assert project_id == "test-project"

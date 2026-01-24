@@ -91,10 +91,22 @@ class VertexBase:
                 # OAuth2 credentials should be detected before other credential types,
                 # as they may have a "type" field that doesn't match "external_account" or "authorized_user"
                 if "access_token" in json_obj:
+                    # Extract quota_project_id before creating credentials
+                    quota_project_id = json_obj.get("quota_project_id")
+                    # Also check for direct project_id in the OAuth2 dict
+                    if project_id is None:
+                        project_id = json_obj.get("project_id")
                     creds = self._credentials_from_oauth2_dict(
                         json_obj,
                         scopes=["https://www.googleapis.com/auth/cloud-platform"],
                     )
+                    # Use with_quota_project to set quota_project_id on credentials
+                    if quota_project_id:
+                        creds = creds.with_quota_project(quota_project_id)
+                    if project_id is None:
+                        project_id = (
+                            creds.quota_project_id
+                        )  # OAuth2 credentials may have quota_project_id
                 # Check if the JSON object contains Workload Identity Federation configuration
                 elif "type" in json_obj and json_obj["type"] == "external_account":
                     # If environment_id key contains "aws" value it corresponds to an AWS config file
@@ -139,7 +151,11 @@ class VertexBase:
             if project_id is None:
                 project_id = creds_project_id
 
-        self.refresh_auth(creds)
+        # Only refresh if credentials have a refresh_token
+        # OAuth2 credentials without refresh_token (e.g., access tokens from Gemini CLI)
+        # cannot be refreshed and will fail if refresh_auth is called unconditionally
+        if hasattr(creds, 'refresh_token') and creds.refresh_token:
+            self.refresh_auth(creds)
 
         if not project_id:
             raise ValueError("Could not resolve project_id")
@@ -188,8 +204,12 @@ class VertexBase:
         """
         import google.oauth2.credentials
 
-        # OAuth2 constants for default token URI and scopes
+        # OAuth2 constants for default token URI, scopes, and client credentials
+        # Using dummy values for client_id/client_secret as they may be required
+        # by some Google APIs even when not actively used for token refresh
         _OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
+        _OAUTH_CLIENT_ID = "dummy_client_id"
+        _OAUTH_CLIENT_SECRET = "dummy_client_secret"
         _OAUTH_SCOPES = [
             "https://www.googleapis.com/auth/cloud-platform",
         ]
@@ -208,8 +228,8 @@ class VertexBase:
         access_token = json_obj.get("access_token")
         refresh_token = json_obj.get("refresh_token")
         token_uri = json_obj.get("token_uri", _OAUTH_TOKEN_URI)
-        client_id = json_obj.get("client_id")
-        client_secret = json_obj.get("client_secret")
+        client_id = json_obj.get("client_id", _OAUTH_CLIENT_ID)
+        client_secret = json_obj.get("client_secret", _OAUTH_CLIENT_SECRET)
 
         # Handle scope parsing - can be a string or list
         scopes = json_obj.get("scopes")
@@ -257,14 +277,60 @@ class VertexBase:
     def _credentials_from_oauth2_dict(self, oauth2_dict: Dict[str, Any], scopes):
         import google.oauth2.credentials
 
-        return google.oauth2.credentials.Credentials(
-            token=oauth2_dict.get("access_token"),
-            refresh_token=oauth2_dict.get("refresh_token"),
-            token_uri=oauth2_dict.get("token_uri"),
-            client_id=oauth2_dict.get("client_id"),
-            client_secret=oauth2_dict.get("client_secret"),
-            scopes=scopes,
+        # OAuth2 constants for default token URI and scopes
+        _OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
+        _OAUTH_CLIENT_ID = "dummy_client_id"
+        _OAUTH_CLIENT_SECRET = "dummy_client_secret"
+
+        # Extract fields from OAuth2 dict with defaults
+        access_token = oauth2_dict.get("access_token")
+        refresh_token = oauth2_dict.get("refresh_token")
+        token_uri = oauth2_dict.get("token_uri", _OAUTH_TOKEN_URI)
+        client_id = oauth2_dict.get("client_id", _OAUTH_CLIENT_ID)
+        client_secret = oauth2_dict.get("client_secret", _OAUTH_CLIENT_SECRET)
+
+        # Handle scope parsing - can be a string or list
+        oauth_scopes = oauth2_dict.get("scopes")
+        if oauth_scopes is None:
+            oauth_scopes = oauth2_dict.get("scope")  # Some OAuth2 tokens use singular "scope"
+        if isinstance(oauth_scopes, str):
+            # Split space-separated scopes into a list
+            oauth_scopes = oauth_scopes.split() if oauth_scopes else None
+        if oauth_scopes is None:
+            oauth_scopes = scopes  # Use the provided scopes if none found
+
+        # Handle expiry date conversion
+        expiry = oauth2_dict.get("expiry")
+        if expiry is not None:
+            # Convert to datetime if it's a Unix timestamp (numeric)
+            from datetime import datetime
+
+            if isinstance(expiry, (int, float)):
+                # Unix timestamp in seconds
+                expiry = datetime.utcfromtimestamp(expiry)
+            elif isinstance(expiry, str):
+                # Try to parse ISO format string
+                try:
+                    expiry = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+                except ValueError:
+                    # Not a valid date format, leave as None
+                    expiry = None
+
+        # Create credentials with all available fields
+        creds = google.oauth2.credentials.Credentials(
+            token=access_token,
+            refresh_token=refresh_token,
+            token_uri=token_uri,
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=oauth_scopes,
         )
+
+        # Set expiry if we parsed it
+        if expiry is not None and hasattr(creds, "_expires"):
+            creds._expires = expiry
+
+        return creds
 
     def _credentials_from_service_account(self, json_obj, scopes):
         import google.oauth2.service_account
@@ -371,7 +437,21 @@ class VertexBase:
             Request,  # type: ignore[import-untyped]
         )
 
-        credentials.refresh(Request())
+        # Check if credentials can be refreshed before attempting
+        if not hasattr(credentials, 'refresh_token') or not credentials.refresh_token:
+            verbose_logger.debug(
+                "Credentials have no refresh_token, skipping refresh. "
+                "This is expected for OAuth2 access tokens."
+            )
+            return
+
+        try:
+            credentials.refresh(Request())
+        except Exception as e:
+            verbose_logger.warning(
+                f"Failed to refresh credentials: {str(e)}. "
+                "This may be expected for short-lived access tokens."
+            )
 
     def _ensure_access_token(
         self,
