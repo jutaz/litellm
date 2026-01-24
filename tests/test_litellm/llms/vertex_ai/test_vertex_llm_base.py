@@ -1133,3 +1133,107 @@ class TestVertexBase:
         mock_refresh.assert_called_once_with(mock_creds)
         assert creds == mock_creds
         assert project_id == "test-project"
+
+    @patch("google.oauth2.credentials.Credentials")
+    def test_load_auth_oauth2_json_string_detection(self, mock_creds_class):
+        """
+        Test that OAuth2 credentials with access_token field are correctly detected
+        when provided as a JSON string, and NOT parsed as service account credentials.
+
+        This verifies the fix for the issue where OAuth2 credentials with access_token
+        might have been incorrectly treated as service account credentials due to
+        presence of type field or other service account-like fields.
+        """
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as JSON string with access_token field
+        # This should be detected as OAuth2, NOT as service account
+        oauth2_json_string = json.dumps({
+            "access_token": "fake-oauth2-access-token",
+            "refresh_token": "fake-oauth2-refresh-token",
+            "token_uri": "https://oauth2.googleapis.com/token",
+            "client_id": "fake-oauth2-client-id",
+            "client_secret": "fake-oauth2-client-secret",
+            # Note: OAuth2 credentials might also have a "type" field
+            # that could be confused with service_account if not handled correctly
+            "type": "authorized_user",
+        })
+
+        mock_creds = MagicMock()
+        mock_creds.quota_project_id = None
+        mock_creds.project_id = "oauth2-project"
+        mock_creds_class.return_value = mock_creds
+
+        with patch.object(vertex_base, "refresh_auth") as mock_refresh, \
+             patch.object(vertex_base, "_credentials_from_service_account") as mock_service_account:
+
+            creds, project_id = vertex_base.load_auth(
+                credentials=oauth2_json_string,
+                project_id=None
+            )
+
+        # Verify OAuth2 credentials were used
+        mock_creds_class.assert_called_once_with(
+            token="fake-oauth2-access-token",
+            refresh_token="fake-oauth2-refresh-token",
+            token_uri="https://oauth2.googleapis.com/token",
+            client_id="fake-oauth2-client-id",
+            client_secret="fake-oauth2-client-secret",
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+
+        # Verify service account credentials were NOT used
+        # This is the key assertion - OAuth2 with access_token should
+        # be detected BEFORE falling through to service account
+        mock_service_account.assert_not_called()
+
+        mock_refresh.assert_called_once_with(mock_creds)
+        assert creds == mock_creds
+        assert project_id == "oauth2-project"
+
+    @patch("google.oauth2.credentials.Credentials")
+    def test_load_auth_oauth2_json_string_without_type_field(self, mock_creds_class):
+        """
+        Test that OAuth2 credentials with only access_token field (no type field)
+        are correctly detected when provided as a JSON string.
+
+        This is the minimal OAuth2 credentials format that should always be
+        detected as OAuth2 credentials.
+        """
+        vertex_base = VertexBase()
+
+        # Minimal OAuth2 credentials as JSON string - only access_token
+        # No type field, which should still be detected as OAuth2
+        oauth2_json_string = json.dumps({
+            "access_token": "fake-oauth2-access-token-minimal",
+        })
+
+        mock_creds = MagicMock()
+        mock_creds.quota_project_id = None
+        mock_creds.project_id = "minimal-oauth2-project"
+        mock_creds_class.return_value = mock_creds
+
+        with patch.object(vertex_base, "refresh_auth") as mock_refresh, \
+             patch.object(vertex_base, "_credentials_from_service_account") as mock_service_account:
+
+            creds, project_id = vertex_base.load_auth(
+                credentials=oauth2_json_string,
+                project_id="minimal-oauth2-project"
+            )
+
+        # Verify OAuth2 credentials were used
+        mock_creds_class.assert_called_once_with(
+            token="fake-oauth2-access-token-minimal",
+            refresh_token=None,
+            token_uri=None,
+            client_id=None,
+            client_secret=None,
+            scopes=["https://www.googleapis.com/auth/cloud-platform"],
+        )
+
+        # Verify service account credentials were NOT used
+        mock_service_account.assert_not_called()
+
+        mock_refresh.assert_called_once_with(mock_creds)
+        assert creds == mock_creds
+        assert project_id == "minimal-oauth2-project"

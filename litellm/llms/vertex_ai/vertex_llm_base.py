@@ -87,8 +87,16 @@ class VertexBase:
                 )
 
             if json_obj is not None:
+                # Check if the JSON object contains OAuth2 credentials with access_token first
+                # OAuth2 credentials should be detected before other credential types,
+                # as they may have a "type" field that doesn't match "external_account" or "authorized_user"
+                if "access_token" in json_obj:
+                    creds = self._credentials_from_oauth2_dict(
+                        json_obj,
+                        scopes=["https://www.googleapis.com/auth/cloud-platform"],
+                    )
                 # Check if the JSON object contains Workload Identity Federation configuration
-                if "type" in json_obj and json_obj["type"] == "external_account":
+                elif "type" in json_obj and json_obj["type"] == "external_account":
                     # If environment_id key contains "aws" value it corresponds to an AWS config file
                     credential_source = json_obj.get("credential_source", {})
                     environment_id = (
@@ -116,12 +124,6 @@ class VertexBase:
                         project_id = (
                             creds.quota_project_id
                         )  # authorized user credentials don't have a project_id, only quota_project_id
-                # Check if the JSON object contains OAuth2 credentials with access_token
-                elif "access_token" in json_obj:
-                    creds = self._credentials_from_oauth2_dict(
-                        json_obj,
-                        scopes=["https://www.googleapis.com/auth/cloud-platform"],
-                    )
                 else:
                     creds = self._credentials_from_service_account(
                         json_obj,
