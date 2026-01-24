@@ -2205,8 +2205,8 @@ class VertexGeminiConfig(VertexAIBaseConfig, BaseConfig):
         if headers is not None:
             default_headers.update(headers)
 
-        # Add User-Agent for Gemini CLI
-        if api_base and "cli" in api_base.lower():
+        # Add User-Agent for Gemini CLI and Cloud Code API
+        if api_base and ("cli" in api_base.lower() or "cloudcode-pa.googleapis.com" in api_base.lower()):
             default_headers["User-Agent"] = "GeminiCLI/1.0"
 
         return default_headers

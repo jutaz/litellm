@@ -241,15 +241,22 @@ class VertexBase:
         if scopes is None:
             scopes = _OAUTH_SCOPES
 
-        # Handle expiry date conversion
-        expiry = json_obj.get("expiry")
+        # Handle expiry date conversion - check both "expiry" and "expiry_date" fields
+        # Gemini CLI uses "expiry_date" field
+        expiry = json_obj.get("expiry") or json_obj.get("expiry_date")
         if expiry is not None:
             # Convert to datetime if it's a Unix timestamp (numeric)
-            from datetime import datetime
+            from datetime import datetime, timezone
 
             if isinstance(expiry, (int, float)):
-                # Unix timestamp in seconds
-                expiry = datetime.utcfromtimestamp(expiry)
+                # Check if it's a JavaScript timestamp (milliseconds, > 10^12)
+                # or Unix timestamp in seconds (< 10^12)
+                if expiry > 10**12:
+                    # JavaScript timestamp in milliseconds, convert to seconds
+                    expiry = datetime.fromtimestamp(expiry / 1000, tz=timezone.utc)
+                else:
+                    # Unix timestamp in seconds
+                    expiry = datetime.fromtimestamp(expiry, tz=timezone.utc)
             elif isinstance(expiry, str):
                 # Try to parse ISO format string
                 try:
@@ -299,15 +306,22 @@ class VertexBase:
         if oauth_scopes is None:
             oauth_scopes = scopes  # Use the provided scopes if none found
 
-        # Handle expiry date conversion
-        expiry = oauth2_dict.get("expiry")
+        # Handle expiry date conversion - check both "expiry" and "expiry_date" fields
+        # Gemini CLI uses "expiry_date" field
+        expiry = oauth2_dict.get("expiry") or oauth2_dict.get("expiry_date")
         if expiry is not None:
             # Convert to datetime if it's a Unix timestamp (numeric)
-            from datetime import datetime
+            from datetime import datetime, timezone
 
             if isinstance(expiry, (int, float)):
-                # Unix timestamp in seconds
-                expiry = datetime.utcfromtimestamp(expiry)
+                # Check if it's a JavaScript timestamp (milliseconds, > 10^12)
+                # or Unix timestamp in seconds (< 10^12)
+                if expiry > 10**12:
+                    # JavaScript timestamp in milliseconds, convert to seconds
+                    expiry = datetime.fromtimestamp(expiry / 1000, tz=timezone.utc)
+                else:
+                    # Unix timestamp in seconds
+                    expiry = datetime.fromtimestamp(expiry, tz=timezone.utc)
             elif isinstance(expiry, str):
                 # Try to parse ISO format string
                 try:
