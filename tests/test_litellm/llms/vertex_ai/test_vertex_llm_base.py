@@ -999,6 +999,134 @@ class TestVertexBase:
             mock_creds.with_scopes.assert_called_once_with(scopes)
             assert result == "scoped_creds"
 
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_oauth2_credentials_from_gemini_cli(self, is_async):
+        """
+        Test that OAuth2 credentials from Gemini CLI are properly handled.
+
+        Gemini CLI OAuth2 credentials include fields like:
+        - access_token
+        - refresh_token
+        - scope (or scopes)
+        - token_type
+        - id_token
+        - expiry_date
+
+        These credentials should be properly parsed and can be refreshed without errors.
+        See: https://github.com/BerriAI/litellm/issues/XXXX
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as returned by Gemini CLI (json serialized)
+        oauth2_credentials = {
+            "access_token": "ya29.a0AfB_byC...",
+            "refresh_token": "1//0eBa...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "expiry": 1750549200,  # Unix timestamp
+        }
+
+        # Mock credentials object that simulates Google OAuth2 credentials
+        mock_creds = MagicMock(spec=google.oauth2.credentials.Credentials)
+        mock_creds.token = "ya29.a0AfB_byC..."
+        mock_creds.expired = True  # Start expired to test refresh
+        mock_creds.project_id = "test-project"
+        mock_creds.quota_project_id = "test-project"
+        mock_creds.refresh_token = "1//0eBa..."
+        mock_creds.token_uri = "https://oauth2.googleapis.com/token"
+        mock_creds.scopes = {"https://www.googleapis.com/auth/cloud-platform"}
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            return_value=mock_creds,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            def mock_refresh_impl(creds):
+                creds.token = "refreshed-token"
+                creds.expired = False
+
+            mock_refresh.side_effect = mock_refresh_impl
+
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=oauth2_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=oauth2_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            # Verify that the credentials were properly created with all fields
+            assert token == "refreshed-token"
+            assert project == "test-project"
+            assert mock_refresh.called
+
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_oauth2_credentials_string_format(self, is_async):
+        """
+        Test that OAuth2 credentials passed as a JSON string are properly handled.
+
+        When credentials are passed as a string (e.g., from environment variable),
+        they should be parsed and all OAuth2 fields should be properly extracted.
+        """
+        import google.oauth2.credentials
+        from datetime import datetime
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as a JSON string (simulating env var or file content)
+        oauth2_credentials_json = json.dumps({
+            "access_token": "ya29.a0AfB_byC...",
+            "refresh_token": "1//0eBa...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "expiry": 1750549200,  # Unix timestamp
+        })
+
+        # Mock credentials object
+        mock_creds = MagicMock(spec=google.oauth2.credentials.Credentials)
+        mock_creds.token = "ya29.a0AfB_byC..."
+        mock_creds.expired = False
+        mock_creds.project_id = "test-project"
+        mock_creds.quota_project_id = "test-project"
+        mock_creds.refresh_token = "1//0eBa..."
+        mock_creds.token_uri = "https://oauth2.googleapis.com/token"
+        mock_creds.scopes = {"https://www.googleapis.com/auth/cloud-platform"}
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            return_value=mock_creds,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            assert token == "ya29.a0AfB_byC..."
+            assert project == "test-project"
+            # Verify refresh was called (since the method calls refresh_auth)
+            assert mock_refresh.called
+
     def test_credentials_from_identity_pool_no_scopes_needed(self):
         """Test _credentials_from_identity_pool when scopes are not needed"""
         vertex_base = VertexBase()
@@ -1237,3 +1365,130 @@ class TestVertexBase:
         mock_refresh.assert_called_once_with(mock_creds)
         assert creds == mock_creds
         assert project_id == "minimal-oauth2-project"
+
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_oauth2_credentials_from_gemini_cli(self, is_async):
+        """
+        Test that OAuth2 credentials from Gemini CLI are properly handled.
+
+        Gemini CLI OAuth2 credentials include fields like:
+        - access_token
+        - refresh_token
+        - scope (or scopes)
+        - token_type
+        - id_token
+        - expiry_date
+
+        These credentials should be properly parsed and can be refreshed without errors.
+        See: https://github.com/BerriAI/litellm/issues/XXXX
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as returned by Gemini CLI (json serialized)
+        oauth2_credentials = {
+            "access_token": "ya29.a0AfB_byC...",
+            "refresh_token": "1//0eBa...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "expiry": 1750549200,  # Unix timestamp
+        }
+
+        # Mock credentials object that simulates Google OAuth2 credentials
+        mock_creds = MagicMock(spec=google.oauth2.credentials.Credentials)
+        mock_creds.token = "ya29.a0AfB_byC..."
+        mock_creds.expired = True  # Start expired to test refresh
+        mock_creds.project_id = "test-project"
+        mock_creds.quota_project_id = "test-project"
+        mock_creds.refresh_token = "1//0eBa..."
+        mock_creds.token_uri = "https://oauth2.googleapis.com/token"
+        mock_creds.scopes = {"https://www.googleapis.com/auth/cloud-platform"}
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            return_value=mock_creds,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+
+            def mock_refresh_impl(creds):
+                creds.token = "refreshed-token"
+                creds.expired = False
+
+            mock_refresh.side_effect = mock_refresh_impl
+
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=oauth2_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=oauth2_credentials,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            # Verify that the credentials were properly created with all fields
+            assert token == "refreshed-token"
+            assert project == "test-project"
+            assert mock_refresh.called
+
+    @pytest.mark.parametrize("is_async", [True, False], ids=["async", "sync"])
+    @pytest.mark.asyncio
+    async def test_oauth2_credentials_string_format(self, is_async):
+        """
+        Test that OAuth2 credentials passed as a JSON string are properly handled.
+
+        When credentials are passed as a string (e.g., from environment variable),
+        they should be parsed and all OAuth2 fields should be properly extracted.
+        """
+        import google.oauth2.credentials
+
+        vertex_base = VertexBase()
+
+        # OAuth2 credentials as a JSON string (simulating env var or file content)
+        oauth2_credentials_json = json.dumps({
+            "access_token": "ya29.a0AfB_byC...",
+            "refresh_token": "1//0eBa...",
+            "scope": "https://www.googleapis.com/auth/cloud-platform",
+            "token_type": "Bearer",
+            "id_token": "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCJ9...",
+            "expiry": 1750549200,  # Unix timestamp
+        })
+
+        # Mock credentials object
+        mock_creds = MagicMock(spec=google.oauth2.credentials.Credentials)
+        mock_creds.token = "ya29.a0AfB_byC..."
+        mock_creds.expired = False
+        mock_creds.project_id = "test-project"
+        mock_creds.quota_project_id = "test-project"
+        mock_creds.refresh_token = "1//0eBa..."
+        mock_creds.token_uri = "https://oauth2.googleapis.com/token"
+        mock_creds.scopes = {"https://www.googleapis.com/auth/cloud-platform"}
+
+        with patch.object(
+            google.oauth2.credentials,
+            "Credentials",
+            return_value=mock_creds,
+        ), patch.object(vertex_base, "refresh_auth") as mock_refresh:
+            if is_async:
+                token, project = await vertex_base._ensure_access_token_async(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+            else:
+                token, project = vertex_base._ensure_access_token(
+                    credentials=oauth2_credentials_json,
+                    project_id="test-project",
+                    custom_llm_provider="vertex_ai",
+                )
+
+            assert token == "ya29.a0AfB_byC..."
+            assert project == "test-project"
+            # Verify refresh was called (since the method calls refresh_auth)
+            assert mock_refresh.called

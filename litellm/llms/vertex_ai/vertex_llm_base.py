@@ -175,10 +175,84 @@ class VertexBase:
             json_obj, scopes=scopes
         )
 
-    def _credentials_from_oauth2_token(self, token: str):
+    def _credentials_from_oauth2_token(self, credentials_json: str):
+        """
+        Create OAuth2 credentials from either a JSON string/object or a raw token string.
+
+        Args:
+            credentials_json: Either a JSON string/object containing OAuth2 credentials
+                            (with access_token, refresh_token, etc.) or a raw access token string.
+
+        Returns:
+            google.oauth2.credentials.Credentials object
+        """
         import google.oauth2.credentials
 
-        return google.oauth2.credentials.Credentials(token=token)
+        # OAuth2 constants for default token URI and scopes
+        _OAUTH_TOKEN_URI = "https://oauth2.googleapis.com/token"
+        _OAUTH_SCOPES = [
+            "https://www.googleapis.com/auth/cloud-platform",
+        ]
+
+        # Try to parse as JSON first
+        if isinstance(credentials_json, dict):
+            json_obj = credentials_json
+        else:
+            try:
+                json_obj = json.loads(credentials_json)
+            except (json.JSONDecodeError, TypeError):
+                # It's a raw token string, create credentials with just the token
+                return google.oauth2.credentials.Credentials(token=credentials_json)
+
+        # Extract fields from JSON object
+        access_token = json_obj.get("access_token")
+        refresh_token = json_obj.get("refresh_token")
+        token_uri = json_obj.get("token_uri", _OAUTH_TOKEN_URI)
+        client_id = json_obj.get("client_id")
+        client_secret = json_obj.get("client_secret")
+
+        # Handle scope parsing - can be a string or list
+        scopes = json_obj.get("scopes")
+        if scopes is None:
+            scopes = json_obj.get("scope")  # Some OAuth2 tokens use singular "scope"
+        if isinstance(scopes, str):
+            # Split space-separated scopes into a list
+            scopes = scopes.split() if scopes else None
+        if scopes is None:
+            scopes = _OAUTH_SCOPES
+
+        # Handle expiry date conversion
+        expiry = json_obj.get("expiry")
+        if expiry is not None:
+            # Convert to datetime if it's a Unix timestamp (numeric)
+            from datetime import datetime
+
+            if isinstance(expiry, (int, float)):
+                # Unix timestamp in seconds
+                expiry = datetime.utcfromtimestamp(expiry)
+            elif isinstance(expiry, str):
+                # Try to parse ISO format string
+                try:
+                    expiry = datetime.fromisoformat(expiry.replace("Z", "+00:00"))
+                except ValueError:
+                    # Not a valid date format, leave as None
+                    expiry = None
+
+        # Create credentials with all available fields
+        creds = google.oauth2.credentials.Credentials(
+            token=access_token,
+            refresh_token=refresh_token,
+            token_uri=token_uri,
+            client_id=client_id,
+            client_secret=client_secret,
+            scopes=scopes,
+        )
+
+        # Set expiry if we parsed it
+        if expiry is not None and hasattr(creds, "_expires"):
+            creds._expires = expiry
+
+        return creds
 
     def _credentials_from_oauth2_dict(self, oauth2_dict: Dict[str, Any], scopes):
         import google.oauth2.credentials
