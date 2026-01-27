@@ -365,6 +365,9 @@ def get_llm_provider(  # noqa: PLR0915
         ## maritalk
         elif model in litellm.maritalk_models:
             custom_llm_provider = "maritalk"
+        ## gemini_cli - check before vertex_ai since some gemini models are also in vertex_ai sets
+        elif model in litellm.gemini_cli_models or model.startswith("gemini_cli/"):
+            custom_llm_provider = "gemini_cli"
         ## vertex - text + chat + language (gemini) models
         elif (
             model in litellm.vertex_chat_models
