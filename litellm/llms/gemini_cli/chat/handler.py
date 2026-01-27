@@ -37,13 +37,17 @@ from ..types import (
     WrappedCloudCodeResponse,
 )
 
-if TYPE_CHECKING:
-    from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
-    from litellm.types.utils import ModelResponse, ModelResponseStream
+# Import LiteLLMLoggingObj and related types for runtime use
+# This is needed for isinstance checks and other runtime type operations
+from litellm.litellm_core_utils.litellm_logging import Logging as LiteLLMLoggingObj
+from litellm.types.utils import ModelResponse, ModelResponseStream
 
+if TYPE_CHECKING:
     LoggingClass = LiteLLMLoggingObj
 else:
-    LoggingClass = Any
+    # At runtime, LoggingClass can be used for isinstance checks
+    # Note: LiteLLMLoggingObj is the actual Logging class from litellm_logging module
+    LoggingClass = LiteLLMLoggingObj
 
 
 class _GeminiCLIStreamResponseIterator:
