@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from httpx import Timeout
 
+import pytest
 from litellm.llms.gemini_cli.chat.handler import (
     GeminiCLIChatHandler,
     _GeminiCLIStreamResponseIterator,
@@ -315,7 +316,8 @@ class TestGeminiCLIChatHandler:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -335,7 +337,8 @@ class TestGeminiCLIChatHandler:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -356,7 +359,8 @@ class TestGeminiCLIChatHandler:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -376,7 +380,8 @@ class TestGeminiCLIChatHandler:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -390,7 +395,8 @@ class TestGeminiCLIChatHandler:
             with open(creds_path, "w") as f:
                 f.write("not valid json")
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -419,11 +425,121 @@ class TestGeminiCLIChatHandler:
 
             litellm_params = {}
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials, project, location = handler._get_credentials(litellm_params)
 
                 assert credentials is not None
                 assert credentials["refresh_token"] == "file-token"
+
+    def test_get_credentials_json_string(self, handler):
+        """Test getting credentials from JSON string."""
+        creds_dict = {
+            "type": "authorized_user",
+            "client_id": "test-client-id.apps.googleusercontent.com",
+            "client_secret": "test-secret",
+            "refresh_token": "json-string-token"
+        }
+        creds_json = json.dumps(creds_dict)
+
+        litellm_params = {
+            "vertex_credentials": creds_json
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        assert credentials is not None
+        assert isinstance(credentials, str)
+        assert credentials == creds_json
+
+    def test_get_credentials_json_string_with_project_extraction(self, handler):
+        """Test extracting project_id from JSON string credentials."""
+        creds_dict = {
+            "type": "service_account",
+            "project_id": "json-project-id",
+            "client_email": "test@test.iam.gserviceaccount.com"
+        }
+        creds_json = json.dumps(creds_dict)
+
+        litellm_params = {
+            "vertex_credentials": creds_json
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        assert credentials is not None
+        assert project == "json-project-id"
+
+    def test_get_credentials_inline_dict_service_account(self, handler):
+        """Test inline dict credentials with service account format."""
+        creds_dict = {
+            "type": "service_account",
+            "project_id": "inline-project",
+            "client_email": "test@test.iam.gserviceaccount.com",
+            "private_key": "-----BEGIN PRIVATE KEY-----\ntest\n-----END PRIVATE KEY-----"
+        }
+
+        litellm_params = {
+            "vertex_credentials": creds_dict
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        assert credentials is not None
+        assert isinstance(credentials, dict)
+        assert credentials["project_id"] == "inline-project"
+        assert credentials["client_email"] == "test@test.iam.gserviceaccount.com"
+
+    def test_get_credentials_inline_dict_with_location(self, handler):
+        """Test inline credentials with explicit location."""
+        creds_dict = {
+            "refresh_token": "test-token",
+            "type": "authorized_user"
+        }
+
+        litellm_params = {
+            "vertex_credentials": creds_dict,
+            "vertex_location": "us-central1"
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        assert credentials is not None
+        assert location == "us-central1"
+
+    def test_get_credentials_json_string_with_quota_project(self, handler):
+        """Test extracting quota_project_id from JSON string credentials."""
+        creds_dict = {
+            "type": "authorized_user",
+            "quota_project_id": "quota-project-id",
+            "client_id": "test-client",
+            "client_secret": "test-secret",
+            "refresh_token": "test-token"
+        }
+        creds_json = json.dumps(creds_dict)
+
+        litellm_params = {
+            "vertex_credentials": creds_json
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        assert credentials is not None
+        # quota_project_id should be extracted as project_id for authorized_user
+        assert project == "quota-project-id"
+
+    def test_get_credentials_invalid_json_string(self, handler):
+        """Test handling of invalid JSON string credentials."""
+        litellm_params = {
+            "vertex_credentials": "not valid json"
+        }
+
+        credentials, project, location = handler._get_credentials(litellm_params)
+
+        # Invalid JSON string should be returned as-is (handled by load_auth later)
+        assert credentials == "not valid json"
+        assert project is None
+        assert location is None
 
     def test_get_auth_headers_basic(self, handler):
         """Test building basic authentication headers without credentials."""
