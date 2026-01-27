@@ -548,6 +548,51 @@ def generic_cost_per_token(  # noqa: PLR0915
     ## GET MODEL INFO
     model_info = get_model_info(model=model, custom_llm_provider=custom_llm_provider)
 
+    # Check if model has a base_model for pricing inheritance
+    # This is used by gemini_cli models that inherit from gemini models
+    base_model = model_info.get("base_model")
+    if base_model is not None:
+        # Get the base model's info for pricing
+        # Extract the provider from the base_model name (e.g., "gemini/gemini-2.5-pro" -> "gemini")
+        base_model_parts = base_model.split("/", 1)
+        base_model_provider = custom_llm_provider
+        if len(base_model_parts) > 1:
+            potential_provider = base_model_parts[0]
+            # Check if this is a known provider
+            from litellm.utils import LlmProvidersSet
+            if potential_provider in LlmProvidersSet:
+                base_model_provider = potential_provider
+            else:
+                # Try to infer provider from the base model
+                try:
+                    import litellm
+                    _, inferred_provider, _, _ = litellm.get_llm_provider(model=base_model)
+                    base_model_provider = inferred_provider
+                except Exception:
+                    pass
+
+        base_model_info = get_model_info(model=base_model, custom_llm_provider=base_model_provider)
+        # Create a merged model_info that uses base model pricing but keeps overrides
+        effective_model_info = model_info.copy()
+        # Override pricing fields from base model, but only if the model_info doesn't have an explicit override
+        pricing_keys = [
+            "input_cost_per_token", "output_cost_per_token",
+            "input_cost_per_token_above_128k_tokens", "output_cost_per_token_above_128k_tokens",
+            "input_cost_per_token_above_200k_tokens", "output_cost_per_token_above_200k_tokens",
+            "input_cost_per_character", "output_cost_per_character",
+            "input_cost_per_character_above_128k_tokens", "output_cost_per_character_above_128k_tokens",
+            "cache_creation_input_token_cost", "cache_creation_input_token_cost_above_200k_tokens",
+            "cache_creation_input_token_cost_above_1hr", "cache_read_input_token_cost",
+            "cache_read_input_token_cost_above_200k_tokens", "cache_read_input_token_cost_flex",
+            "cache_read_input_token_cost_priority"
+        ]
+        for key in pricing_keys:
+            # Only use base model value if the current model_info doesn't have an explicit value
+            if key not in effective_model_info or effective_model_info.get(key) is None:
+                if key in base_model_info:
+                    effective_model_info[key] = base_model_info[key]
+        model_info = effective_model_info
+
     ## CALCULATE INPUT COST
     ### Cost of processing (non-cache hit + cache hit) + Cost of cache-writing (cache writing)
     prompt_cost = 0.0

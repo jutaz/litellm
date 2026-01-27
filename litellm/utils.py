@@ -5602,6 +5602,7 @@ def _get_model_info_helper(  # noqa: PLR0915
                 annotation_cost_per_page=_model_info.get(
                     "annotation_cost_per_page", None
                 ),
+                base_model=_model_info.get("base_model", None),
             )
     except Exception as e:
         verbose_logger.debug(f"Error getting model info: {e}")

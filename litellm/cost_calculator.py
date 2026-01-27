@@ -427,43 +427,86 @@ def cost_per_token(  # noqa: PLR0915
             model=model, custom_llm_provider=custom_llm_provider
         )
 
-        if model_info["input_cost_per_token"] > 0:
-            ## COST PER TOKEN ##
-            prompt_tokens_cost_usd_dollar = (
-                model_info["input_cost_per_token"] * prompt_tokens
+        # Check if model has a base_model for pricing inheritance
+        # This is used by gemini_cli models that inherit from gemini models
+        base_model = model_info.get("base_model")
+        if base_model is not None:
+            # Get the base model's info for pricing
+            # Extract the provider from the base_model name (e.g., "gemini/gemini-2.5-pro" -> "gemini")
+            base_model_parts = base_model.split("/", 1)
+            base_model_provider = custom_llm_provider
+            if len(base_model_parts) > 1:
+                potential_provider = base_model_parts[0]
+                # Check if this is a known provider
+                if potential_provider in litellm.utils.LlmProvidersSet:
+                    base_model_provider = potential_provider
+                else:
+                    # Try to infer provider from the base model
+                    try:
+                        _, inferred_provider, _, _ = litellm.get_llm_provider(model=base_model)
+                        base_model_provider = inferred_provider
+                    except Exception:
+                        pass
+
+            base_model_info = _cached_get_model_info_helper(
+                model=base_model, custom_llm_provider=base_model_provider
             )
+            # Use base model's pricing, but check for explicit overrides in the original model_info
+            # gemini_cli models typically override input_cost_per_token to 0
+            input_cost_per_token = model_info.get("input_cost_per_token")
+            if input_cost_per_token is None:
+                input_cost_per_token = base_model_info.get("input_cost_per_token", 0)
+
+            output_cost_per_token = model_info.get("output_cost_per_token")
+            if output_cost_per_token is None:
+                output_cost_per_token = base_model_info.get("output_cost_per_token", 0)
+
+            input_cost_per_second = model_info.get("input_cost_per_second")
+            if input_cost_per_second is None:
+                input_cost_per_second = base_model_info.get("input_cost_per_second")
+
+            output_cost_per_second = model_info.get("output_cost_per_second")
+            if output_cost_per_second is None:
+                output_cost_per_second = base_model_info.get("output_cost_per_second")
+        else:
+            input_cost_per_token = model_info.get("input_cost_per_token", 0)
+            output_cost_per_token = model_info.get("output_cost_per_token", 0)
+            input_cost_per_second = model_info.get("input_cost_per_second")
+            output_cost_per_second = model_info.get("output_cost_per_second")
+
+        if input_cost_per_token > 0:
+            ## COST PER TOKEN ##
+            prompt_tokens_cost_usd_dollar = input_cost_per_token * prompt_tokens
         elif (
-            model_info.get("input_cost_per_second", None) is not None
+            input_cost_per_second is not None
             and response_time_ms is not None
         ):
             verbose_logger.debug(
                 "For model=%s - input_cost_per_second: %s; response time: %s",
                 model,
-                model_info.get("input_cost_per_second", None),
+                input_cost_per_second,
                 response_time_ms,
             )
             ## COST PER SECOND ##
             prompt_tokens_cost_usd_dollar = (
-                model_info["input_cost_per_second"] * response_time_ms / 1000  # type: ignore
+                input_cost_per_second * response_time_ms / 1000  # type: ignore
             )
 
-        if model_info["output_cost_per_token"] > 0:
-            completion_tokens_cost_usd_dollar = (
-                model_info["output_cost_per_token"] * completion_tokens
-            )
+        if output_cost_per_token > 0:
+            completion_tokens_cost_usd_dollar = output_cost_per_token * completion_tokens
         elif (
-            model_info.get("output_cost_per_second", None) is not None
+            output_cost_per_second is not None
             and response_time_ms is not None
         ):
             verbose_logger.debug(
                 "For model=%s - output_cost_per_second: %s; response time: %s",
                 model,
-                model_info.get("output_cost_per_second", None),
+                output_cost_per_second,
                 response_time_ms,
             )
             ## COST PER SECOND ##
             completion_tokens_cost_usd_dollar = (
-                model_info["output_cost_per_second"] * response_time_ms / 1000  # type: ignore
+                output_cost_per_second * response_time_ms / 1000  # type: ignore
             )
 
         verbose_logger.debug(

@@ -214,6 +214,7 @@ from .llms.sagemaker.completion.handler import SagemakerLLM
 from .llms.sap.chat.handler import GenAIHubOrchestration
 from .llms.vertex_ai import vertex_ai_non_gemini
 from .llms.vertex_ai.gemini.vertex_and_google_ai_studio_gemini import VertexLLM
+from .llms.gemini_cli.chat.handler import GeminiCLIChatHandler
 from .llms.vertex_ai.gemini_embeddings.batch_embed_content_handler import (
     GoogleBatchEmbeddings,
 )
@@ -283,6 +284,7 @@ google_batch_embeddings = GoogleBatchEmbeddings()
 vertex_partner_models_chat_completion = VertexAIPartnerModels()
 vertex_gemma_chat_completion = VertexAIGemmaModels()
 vertex_model_garden_chat_completion = VertexAIModelGardenModels()
+gemini_cli_chat_completion = GeminiCLIChatHandler()
 # vertex_text_to_speech is now replaced by VertexAITextToSpeechConfig
 sagemaker_llm = SagemakerLLM()
 watsonx_chat_completion = WatsonXChatHandler()
@@ -3255,6 +3257,21 @@ def completion(  # type: ignore # noqa: PLR0915
                 client=client,
                 api_base=api_base,
                 extra_headers=headers,
+            )
+
+        elif custom_llm_provider == "gemini_cli":
+            new_params = safe_deep_copy(optional_params or {})
+            response = gemini_cli_chat_completion.completion(
+                model=model,
+                messages=messages,
+                model_response=model_response,
+                print_verbose=print_verbose,
+                logging_obj=logging,
+                optional_params=new_params,
+                acompletion=acompletion,
+                timeout=timeout,
+                litellm_params=litellm_params,
+                client=client,
             )
 
         elif custom_llm_provider == "vertex_ai":
