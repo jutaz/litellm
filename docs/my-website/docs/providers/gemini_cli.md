@@ -57,6 +57,7 @@ gemini
 |----------|----------|-------------|---------|
 | `GEMINI_CLI_API_BASE` | No | Base URL for the Gemini CLI service | `http://localhost:8080` |
 | `GEMINI_CLI_CUSTOM_HEADERS` | No | Custom headers for requests (format: `Header1:value1,Header2:value2`) | `""` |
+| `GEMINI_CLI_CREDENTIALS_PATH` | No | Path to OAuth2 credentials file (similar to `GOOGLE_APPLICATION_CREDENTIALS`) | `~/.gemini/oauth_creds.json` |
 | `VERTEX_PROJECT` | No* | Google Cloud Project ID for authenticated requests | `None` |
 | `VERTEX_LOCATION` | No* | Google Cloud Location/Region | `us-central1` |
 | `GOOGLE_APPLICATION_CREDENTIALS` | No* | Path to service account JSON file | `None` |
@@ -104,9 +105,57 @@ print(response)
 </TabItem>
 </Tabs>
 
-### Proxy Configuration
+## LiteLLM Proxy Integration
 
-To use `gemini_cli` with LiteLLM Proxy, add it to your `proxy_config.yaml`:
+Using LiteLLM Proxy with `gemini_cli` provides enterprise-grade features including:
+- **Request/Response Logging** - Capture all inputs and outputs for auditing
+- **Access Control** - API key management and rate limiting
+- **Load Balancing** - Distribute requests across multiple model endpoints
+- **Unified API** - Single endpoint for multiple providers
+
+### Starting the Proxy
+
+Create a `proxy_config.yaml` file and start the proxy:
+
+```bash
+# Create proxy configuration
+cat > proxy_config.yaml << 'EOF'
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+  - model_name: local-gemini-pro
+    litellm_params:
+      model: gemini-1.5-pro
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+EOF
+
+# Start the proxy
+litellm --config proxy_config.yaml
+```
+
+The proxy will start on `http://localhost:4000` by default. You can now make requests to the unified endpoint:
+
+```bash
+curl http://localhost:4000/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer sk-1234567890" \
+  -d '{
+    "model": "local-gemini-flash",
+    "messages": [{"role": "user", "content": "Hello from proxy!"}],
+    "temperature": 0.7
+  }'
+```
+
+### Proxy Configuration with Inline JSON Credentials
+
+You can embed OAuth2 or service account credentials directly in your proxy configuration YAML file. This is ideal for containerized deployments or when you want to keep credentials with the configuration.
+
+#### Using Dict Credentials (OAuth2)
 
 ```yaml
 model_list:
@@ -115,27 +164,407 @@ model_list:
       model: gemini-2.0-flash-exp
       custom_llm_provider: gemini_cli
       api_base: http://localhost:8080
+      vertex_credentials:
+        type: authorized_user
+        client_id: "your-client-id.apps.googleusercontent.com"
+        client_secret: "your-client-secret"
+        refresh_token: "your-refresh-token"
+```
 
-  - model-name: local-gemini-pro
+#### Using JSON String Credentials
+
+You can also pass credentials as a JSON string:
+
+```yaml
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+      vertex_credentials: '{
+        "type": "authorized_user",
+        "client_id": "your-client-id.apps.googleusercontent.com",
+        "client_secret": "your-client-secret",
+        "refresh_token": "your-refresh-token"
+      }'
+```
+
+#### Using Service Account Credentials
+
+Service account credentials can also be embedded:
+
+```yaml
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+      vertex_credentials:
+        type: service_account
+        project_id: "your-project-id"
+        private_key_id: "your-private-key-id"
+        private_key: "-----BEGIN PRIVATE KEY-----\nYOUR_PRIVATE_KEY\n-----END PRIVATE KEY-----\n"
+        client_email: "your-service-account@your-project.iam.gserviceaccount.com"
+        client_id: "your-client-id"
+        auth_uri: "https://accounts.google.com/o/oauth2/auth"
+        token_uri: "https://oauth2.googleapis.com/token"
+        auth_provider_x509_cert_url: "https://www.googleapis.com/oauth2/v1/certs"
+        client_x509_cert_url: "https://www.googleapis.com/robot/v1/metadata/x509/your-service-account%40your-project.iam.gserviceaccount.com"
+```
+
+### How Proxy Captures Inputs/Outputs
+
+LiteLLM Proxy automatically captures all requests and responses for the `gemini_cli` provider. This provides complete observability into your AI interactions.
+
+#### Request Logging
+
+Every request to the proxy is logged with:
+- **Request ID** - Unique identifier for tracing
+- **Timestamp** - When the request was received
+- **Model** - Which model was called
+- **Input Messages** - Full conversation history
+- **Parameters** - Temperature, max_tokens, etc.
+- **API Key** - Which key was used (if authentication enabled)
+
+#### Response Logging
+
+Every response is captured with:
+- **Response ID** - Unique identifier
+- **Generated Content** - Full model output
+- **Usage Statistics** - Token counts (where available)
+- **Latency** - Time taken to generate response
+- **Status** - Success or error state
+
+#### Example: Complete Request/Response Capture
+
+```python
+import litellm
+
+# Make a request through the proxy
+response = litellm.completion(
+    model="gemini-1.5-pro",
+    custom_llm_provider="gemini_cli",
+    messages=[
+        {"role": "system", "content": "You are a helpful assistant."},
+        {"role": "user", "content": "Explain quantum computing in simple terms."}
+    ],
+    temperature=0.7,
+    max_tokens=500
+)
+
+# The proxy logs this complete interaction
+# Request logged: {model: gemini-1.5-pro, messages: [...], temperature: 0.7, max_tokens: 500}
+# Response logged: {content: "Quantum computing uses...", usage: {...}, latency: 2.3s}
+```
+
+### Environment Variables for Proxy Usage
+
+When running the proxy with `gemini_cli`, use these environment variables:
+
+| Variable | Description | Example |
+|----------|-------------|---------|
+| `GEMINI_CLI_API_BASE` | Base URL for Gemini CLI service | `http://localhost:8080` |
+| `GEMINI_CLI_CUSTOM_HEADERS` | Custom headers for requests | `X-Api-Key:my-key,Authorization:Bearer token` |
+| `GEMINI_CLI_CREDENTIALS_PATH` | Path to OAuth2 credentials | `~/.gemini/oauth_creds.json` |
+| `LITELLM_LOG` | Logging level | `INFO`, `DEBUG`, `ERROR` |
+| `LITELLM_MISSING_LOGGER` | Logger for requests | `csv`, `sqlite`, `prometheus` |
+| `LITELLM_PROXY_LOG_FILE` | Path to log file | `/var/log/litellm.log` |
+
+#### Complete Proxy Startup Example
+
+```bash
+# Set environment variables
+export GEMINI_CLI_API_BASE="http://localhost:8080"
+export GEMINI_CLI_CUSTOM_HEADERS="X-Custom-Auth:my-secure-token"
+export LITELLM_LOG="INFO"
+export LITELLM_MISSING_LOGGER="csv"
+
+# Start the proxy with config
+litellm --config proxy_config.yaml --port 4000 --host 0.0.0.0
+```
+
+### Best Practices for Proxy Deployment with gemini_cli
+
+#### 1. Secure Your Proxy
+
+```yaml
+# proxy_config.yaml - Production configuration
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+general_settings:
+  master_key: "sk-secure-master-key-change-this"
+  api_key: "sk-prefix-api-key"  # Require API keys
+```
+
+```bash
+# Start with secure settings
+export LITELLM_MASTER_KEY="sk-secure-master-key"
+litellm --config proxy_config.yaml
+```
+
+#### 2. Health Checks and Monitoring
+
+```yaml
+# proxy_config.yaml with health check
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+    model_info:
+      description: "Local Gemini CLI Flash Model"
+
+health_checks:
+  interval: 30  # seconds
+  timeout: 5    # seconds
+```
+
+#### 3. Rate Limiting
+
+```yaml
+# proxy_config.yaml with rate limiting
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+litellm_settings:
+  retries: 3
+  timeout: 30.0
+```
+
+#### 4. Request/Response Logging to File
+
+```yaml
+# proxy_config.yaml with logging
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+litellm_settings:
+  json_logs: True
+```
+
+```bash
+# Start with file logging
+export LITELLM_LOG_FILE="/var/log/litellm/gemini_cli.log"
+litellm --config proxy_config.yaml
+```
+
+#### 5. Docker Deployment
+
+```dockerfile
+# Dockerfile
+FROM python:3.11-slim
+
+WORKDIR /app
+RUN pip install litellm[proxy] httpx
+
+COPY proxy_config.yaml /app/
+COPY entrypoint.sh /app/
+
+RUN chmod +x /app/entrypoint.sh
+
+EXPOSE 4000
+
+CMD ["./entrypoint.sh"]
+```
+
+```bash
+# entrypoint.sh
+#!/bin/bash
+
+# Wait for Gemini CLI to be ready
+until curl -s http://localhost:8080 > /dev/null 2>&1; do
+    echo "Waiting for Gemini CLI service..."
+    sleep 2
+done
+
+echo "Gemini CLI service is ready. Starting LiteLLM Proxy..."
+exec litellm --config /app/proxy_config.yaml --port 4000 --host 0.0.0.0
+```
+
+```bash
+# docker-compose.yml
+version: '3.8'
+
+services:
+  gemini-cli:
+    image: node:20
+    command: >
+      /bin/bash -c "npm install -g @google/gemini-cli && gemini"
+    ports:
+      - "8080:8080"
+    volumes:
+      - ~/.gemini:/root/.gemini
+
+  litellm-proxy:
+    build: .
+    ports:
+      - "4000:4000"
+    depends_on:
+      - gemini-cli
+    environment:
+      - GEMINI_CLI_API_BASE=http://gemini-cli:8080
+      - LITELLM_LOG=INFO
+    volumes:
+      - ./proxy_config.yaml:/app/proxy_config.yaml
+      - ./logs:/app/logs
+```
+
+#### 6. High Availability Setup
+
+```yaml
+# proxy_config.yaml - Multiple instances
+model_list:
+  - model_name: gemini-flash-primary
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://gemini-cli-1:8080
+
+  - model_name: gemini-flash-secondary
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://gemini-cli-2:8080
+
+  - model_name: gemini-pro
+    litellm_params:
+      model: gemini-1.5-pro
+      custom_llm_provider: gemini_cli
+      api_base: http://gemini-cli-pro:8080
+
+router_settings:
+  strategy: "least-req-routing"  # Distribute to least busy
+  retry_policy:
+    "gemini-cli": 3  # Retry up to 3 times on failure
+```
+
+#### 7. Security Best Practices
+
+```yaml
+# proxy_config.yaml - Secure production config
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+general_settings:
+  master_key: "${LITELLM_MASTER_KEY}"  # From environment
+  api_key: "sk-litellm"
+  blocked_user_ids:  # Block specific users
+    - "user-to-block@example.com"
+  allowed_ips:  # Restrict by IP
+    - "10.0.0.0/8"
+    - "192.168.0.0/16"
+
+litellm_settings:
+  detect_prompt_injection: True
+  api_key_rotation_interval: 86400  # Rotate keys daily
+```
+
+#### 8. Monitoring Integration
+
+```yaml
+# proxy_config.yaml with Prometheus metrics
+model_list:
+  - model_name: local-gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+
+general_settings:
+  prometheus_metrics: True  # Enable /metrics endpoint
+
+litellm_settings:
+  enable_cost_tracking: True  # Track token usage
+```
+
+```bash
+# Start with Prometheus
+export LITELLM_PROMETHEUS_DIR="/var/lib/prometheus"
+litellm --config proxy_config.yaml
+
+# Scrape metrics
+curl http://localhost:4000/metrics
+```
+
+### Advanced Proxy Configuration
+
+#### Complete Production Configuration Example
+
+```yaml
+# proxy_config.yaml - Complete production example
+model_list:
+  - model_name: gemini-flash
+    litellm_params:
+      model: gemini-2.0-flash-exp
+      custom_llm_provider: gemini_cli
+      api_base: http://localhost:8080
+      vertex_credentials: "${GOOGLE_CREDENTIALS_JSON}"
+    model_info:
+      description: "Google Gemini 2.0 Flash via CLI"
+      tags: ["google", "flash", "fast"]
+
+  - model_name: gemini-pro
     litellm_params:
       model: gemini-1.5-pro
       custom_llm_provider: gemini_cli
       api_base: http://localhost:8080
+      GEMINI_CLI_CUSTOM_HEADERS: "X-Org-Id:${ORG_ID}"
+    model_info:
+      description: "Google Gemini 1.5 Pro via CLI"
+      tags: ["google", "pro", "reasoning"]
+
+general_settings:
+  master_key: "${LITELLM_MASTER_KEY}"
+  api_key: "sk-litellm"
+  prometheus_metrics: True
+  alerting: ["slack"]
+
+litellm_settings:
+  json_logs: True
+  use_client_credentials_pass: False
+  max_tokens: 8192
+
+router_settings:
+  default_mode: "balanced"
+  retry_policy:
+    "gemini-cli": 3
+
+environments:
+  prod:
+    environment:
+      GEMINI_CLI_API_BASE: "http://prod-gemini:8080"
+    keys_to_exclude:
+      - "GOOGLE_CREDENTIALS_JSON"
 ```
 
-Start the proxy:
-
-```bash
-litellm --config proxy_config.yaml
-```
-
-### Environment Variables in Proxy Mode
+#### Environment Variables in Proxy Mode
 
 You can also set environment variables for configuration:
 
 ```bash
 export GEMINI_CLI_API_BASE="http://localhost:8080"
 export GEMINI_CLI_CUSTOM_HEADERS="X-Custom-Auth:my-token,Authorization:Bearer my-key"
+export GEMINI_CLI_CREDENTIALS_PATH="/path/to/creds.json"
 
 litellm --config proxy_config.yaml
 ```
@@ -315,10 +744,91 @@ response = litellm.completion(
 
 The `gemini_cli` provider supports multiple authentication methods in order of precedence:
 
-1. **OAuth2 Credentials** - Loaded from `~/.gemini/oauth_creds.json` (created by `gcloud auth application-default login`)
-2. **Service Account** - From `GOOGLE_APPLICATION_CREDENTIALS` environment variable
-3. **Application Default** - Using `gcloud auth application-default login`
-4. **Anonymous Access** - If no credentials are provided
+1. **Inline Credentials in Proxy Config** - OAuth2 credentials specified directly in the proxy configuration YAML file as a dict or JSON string (using `vertex_credentials` parameter)
+2. **OAuth2 Credentials** - Loaded from the path specified in `GEMINI_CLI_CREDENTIALS_PATH` environment variable, or from `~/.gemini/oauth_creds.json` by default (created by `gcloud auth application-default login`)
+3. **Service Account** - From `GOOGLE_APPLICATION_CREDENTIALS` environment variable
+4. **Application Default** - Using `gcloud auth application-default login`
+5. **Anonymous Access** - If no credentials are provided
+
+### Using Inline JSON Credentials (Proxy Mode)
+
+You can embed OAuth2 credentials directly in your proxy configuration file. This is useful for containerized deployments or when you want to keep credentials with the configuration.
+
+#### Dict Format
+
+```python
+import litellm
+
+# Using a credentials dictionary directly in the SDK
+response = litellm.completion(
+    model="gemini-1.5-pro",
+    custom_llm_provider="gemini_cli",
+    messages=[{"role": "user", "content": "Hello!"}],
+    vertex_credentials={
+        "type": "authorized_user",
+        "client_id": "your-client-id.apps.googleusercontent.com",
+        "client_secret": "your-client-secret",
+        "refresh_token": "your-refresh-token"
+    }
+)
+```
+
+#### JSON String Format
+
+```python
+import litellm
+import json
+
+# Load credentials from a JSON file and pass as string
+with open("path/to/credentials.json") as f:
+    creds = json.load(f)
+
+response = litellm.completion(
+    model="gemini-1.5-pro",
+    custom_llm_provider="gemini_cli",
+    messages=[{"role": "user", "content": "Hello!"}],
+    vertex_credentials=json.dumps(creds)
+)
+```
+
+#### Service Account Format
+
+```python
+import litellm
+import json
+
+# Load service account credentials
+with open("path/to/service-account.json") as f:
+    creds = json.load(f)
+
+response = litellm.completion(
+    model="gemini-1.5-pro",
+    custom_llm_provider="gemini_cli",
+    messages=[{"role": "user", "content": "Hello!"}],
+    vertex_credentials=json.dumps(creds)
+)
+```
+
+### Using Custom OAuth2 Credentials Path
+
+You can specify a custom path for OAuth2 credentials using the `GEMINI_CLI_CREDENTIALS_PATH` environment variable (similar to how `GOOGLE_APPLICATION_CREDENTIALS` works for Vertex AI):
+
+```bash
+# Set a custom path for OAuth2 credentials
+export GEMINI_CLI_CREDENTIALS_PATH="/path/to/my/oauth_creds.json"
+```
+
+```python
+import os
+import litellm
+
+# Custom credentials path is automatically picked up from GEMINI_CLI_CREDENTIALS_PATH
+response = litellm.completion(
+    model="gemini-1.5-pro",
+    custom_llm_provider="gemini_cli",
+    messages=[{"role": "user", "content": "Hello!"}],
+)
+```
 
 ### Using Service Account Credentials
 

@@ -189,6 +189,9 @@ class GeminiCLIChatHandler(VertexBase):
     # Override credential file location for Gemini CLI OAuth2 credentials
     _gemini_cli_credentials_path: str = "~/.gemini/oauth_creds.json"
 
+    # Environment variable for custom credentials path (similar to GOOGLE_APPLICATION_CREDENTIALS)
+    _gemini_cli_credentials_env_var: str = "GEMINI_CLI_CREDENTIALS_PATH"
+
     def __init__(self, **kwargs):
         """
         Initialize the Gemini CLI chat handler.
@@ -204,9 +207,21 @@ class GeminiCLIChatHandler(VertexBase):
         """
         Get the absolute path to the Gemini CLI OAuth credentials file.
 
+        Checks for GEMINI_CLI_CREDENTIALS_PATH environment variable first,
+        then falls back to the default ~/.gemini/oauth_creds.json path.
+
         Returns:
-            Absolute path to ~/.gemini/oauth_creds.json
+            Absolute path to the OAuth credentials file
         """
+        # First check for environment variable override
+        env_credentials_path = os.environ.get(self._gemini_cli_credentials_env_var)
+        if env_credentials_path:
+            verbose_logger.debug(
+                f"Gemini CLI: Using credentials from GEMINI_CLI_CREDENTIALS_PATH: {env_credentials_path}"
+            )
+            return os.path.abspath(os.path.expanduser(env_credentials_path))
+
+        # Fall back to default path
         return os.path.abspath(os.path.expanduser(self._gemini_cli_credentials_path))
 
     def load_auth(
@@ -484,7 +499,11 @@ class GeminiCLIChatHandler(VertexBase):
         self,
     ) -> Optional[VERTEX_CREDENTIALS_TYPES]:
         """
-        Load OAuth2 credentials from ~/.gemini/oauth_creds.json.
+        Load OAuth2 credentials from the configured path.
+
+        Uses _get_gemini_cli_credentials_path() which checks:
+        1. GEMINI_CLI_CREDENTIALS_PATH environment variable first
+        2. Falls back to ~/.gemini/oauth_creds.json
 
         This file is typically created by the Gemini CLI tool when users run
         'gcloud auth application-default login' or similar OAuth2 flows.
@@ -497,12 +516,8 @@ class GeminiCLIChatHandler(VertexBase):
             The main credential loading is now handled by load_auth() which
             overrides VertexBase.load_auth to check this file.
         """
-        # Build the path each time to support test mocking of os.path.expanduser
-        oauth_creds_path = os.path.join(
-            os.path.expanduser("~"),
-            ".gemini",
-            "oauth_creds.json",
-        )
+        # Use the configured credentials path (checks env var first, then default)
+        oauth_creds_path = self._get_gemini_cli_credentials_path()
 
         if not os.path.exists(oauth_creds_path):
             verbose_logger.debug(
@@ -589,8 +604,13 @@ class GeminiCLIChatHandler(VertexBase):
         """
         Get credentials and project/location from litellm_params.
 
-        First checks for explicit credentials in litellm_params, then falls back
-        to loading from ~/.gemini/oauth_creds.json.
+        Supports three credential sources in order of precedence:
+        1. Explicit credentials in litellm_params (vertex_credentials parameter)
+           - Can be a dict with credentials
+           - Can be a JSON string with credentials
+           - Can be a file path to credentials JSON
+        2. Credentials from GEMINI_CLI_CREDENTIALS_PATH env var
+        3. Credentials from ~/.gemini/oauth_creds.json (default location)
 
         The actual credential loading to Google Auth objects is handled by
         load_auth() which is called by get_access_token().
@@ -620,6 +640,15 @@ class GeminiCLIChatHandler(VertexBase):
                 # For authorized_user credentials, try quota_project_id
                 if project is None:
                     project = credentials.get("quota_project_id")
+            elif isinstance(credentials, str):
+                # For string credentials, try to parse as JSON and extract project_id
+                try:
+                    import json
+                    creds_dict = json.loads(credentials)
+                    if isinstance(creds_dict, dict):
+                        project = creds_dict.get("project_id") or creds_dict.get("quota_project_id")
+                except (json.JSONDecodeError, TypeError):
+                    pass
 
         location = self.safe_get_vertex_ai_location(litellm_params)
 

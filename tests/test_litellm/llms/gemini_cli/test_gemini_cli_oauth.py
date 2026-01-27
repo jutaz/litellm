@@ -15,6 +15,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from litellm.llms.gemini_cli.chat.handler import GeminiCLIChatHandler
+
+import pytest
 from litellm.llms.gemini_cli.types import GeminiCLIAuthenticationError
 
 
@@ -50,7 +52,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -70,7 +73,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -91,7 +95,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -113,7 +118,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -134,7 +140,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -156,7 +163,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -174,7 +182,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -193,7 +202,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -207,7 +217,8 @@ class TestOAuth2CredentialsLoading:
             with open(creds_path, "w") as f:
                 f.write("not valid json")
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is None
@@ -447,7 +458,8 @@ class TestOAuth2CredentialsFlow:
 
             litellm_params = {}
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials, project, location = handler._get_credentials(litellm_params)
 
                 assert credentials["refresh_token"] == "file-token"
@@ -566,7 +578,8 @@ class TestOAuth2EdgeCases:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 credentials = handler._load_oauth_credentials_from_file()
 
                 assert credentials is not None
@@ -594,7 +607,8 @@ class TestOAuth2Integration:
             with open(creds_path, "w") as f:
                 json.dump(creds_data, f)
 
-            with patch("os.path.expanduser", return_value=tmpdir):
+            # Patch the handler's internal method to return our test path
+            with patch.object(handler, '_get_gemini_cli_credentials_path', return_value=creds_path):
                 with patch.object(handler, 'get_access_token') as mock_get_token:
                     mock_get_token.return_value = ("test-access-token", 3600)
 
