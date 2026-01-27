@@ -18,8 +18,6 @@ import pytest
 import httpx
 
 from litellm.llms.gemini_cli.chat.handler import (
-
-import pytest
     GeminiCLIChatHandler,
     _GeminiCLIStreamResponseIterator,
 )
